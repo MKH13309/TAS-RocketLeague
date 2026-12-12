@@ -2,6 +2,8 @@
 
 #include "JsonStore.h"
 #include "TasSession.h"
+#include "WorldState.h"
+#include "Updater.h"
 
 #include "bakkesmod/plugin/PluginSettingsWindow.h"
 #include "bakkesmod/plugin/bakkesmodplugin.h"
@@ -36,8 +38,10 @@ private:
     JsonStore store_;
     TasSession session_;
     PluginSettings settings_;
-    std::vector<std::filesystem::path> files_;
-    std::filesystem::path selectedFile_;
+    Updates::Updater updater_;
+    JsonStore::FileGroups files_;
+    std::array<std::filesystem::path, maxTasPlayers + 1> selectedFiles_;
+    int requestedFileTab_{-1};
     std::filesystem::path actionFile_;
     PendingAction pendingAction_{PendingAction::none};
     std::string newTasName_{"New TAS"};
@@ -51,7 +55,7 @@ private:
     bool newTasAcknowledged_{};
     BallTrackLock ballTrackLock_;
     unsigned int pendingBallTouchPlayers_{};
-    bool injectingDummyInput_{};
+    WorldState world_;
     bool alternateSpeed_{};
     bool undoChordDown_{};
     bool redoChordDown_{};
@@ -79,8 +83,10 @@ private:
     void requestConfirmation(PendingAction action, std::filesystem::path file = {});
 
     void renderControls();
+    void renderTracks(const TasData& tas, bool selectable);
     void renderLoadedTas();
     void renderFiles();
+    void renderFileGroup(std::size_t count);
     void renderPluginSettings();
     void renderDialogs();
     void renderNewTasDialog();

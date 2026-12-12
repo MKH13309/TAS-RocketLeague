@@ -2,6 +2,7 @@
 
 #include "Model.h"
 
+#include <array>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -17,7 +18,9 @@ public:
     std::filesystem::path save(const TasData& tas, std::string& error) const;
     std::optional<TasData> load(const std::filesystem::path& path, std::string& error) const;
     bool erase(const std::filesystem::path& path, std::string& error) const;
-    std::vector<std::filesystem::path> list(std::string& error) const;
+    // Index zero holds files without a recognizable player count.
+    using FileGroups = std::array<std::vector<std::filesystem::path>, maxTasPlayers + 1>;
+    FileGroups list(std::string& error) const;
     bool saveSettings(const PluginSettings& settings, std::string& error) const;
     std::optional<PluginSettings> loadSettings(std::string& error) const;
     const std::filesystem::path& root() const;

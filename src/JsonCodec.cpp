@@ -166,14 +166,8 @@ void decodeCompatibility(const json& value, Compatibility& result) {
     result.steerSensitivity = value.at("steer_sensitivity").get<float>();
     result.airSensitivity = value.at("air_sensitivity").get<float>();
 }
-}
 
-json JsonCodec::encodeTas(const TasData& tas) {
-    const auto playerCount = std::clamp(tas.playerCount, 1, static_cast<int>(maxTasPlayers));
-    json frames = json::array();
-    for (const auto& frame : tas.frames) {
-        frames.push_back(encodeFrame(frame, playerCount));
-    }
+json encodeHeader(const TasData& tas, int playerCount) {
     json startPlayers = json::array();
     for (int index = 0; index < playerCount; ++index) {
         startPlayers.push_back(encodeCar(tas.startCars[static_cast<std::size_t>(index)]));
@@ -194,9 +188,33 @@ json JsonCodec::encodeTas(const TasData& tas) {
             {"air_sensitivity", tas.expected.airSensitivity}
         }},
         {"speeds", {{"replay", tas.replaySpeed}, {"record", tas.recordSpeed}}},
-        {"start", {{"players", std::move(startPlayers)}, {"ball", encodeRigid(tas.ball)}}},
-        {"frames", std::move(frames)}
+        {"start", {{"players", std::move(startPlayers)}, {"ball", encodeRigid(tas.ball)}}}
     };
+}
+}
+
+json JsonCodec::encodeTas(const TasData& tas) {
+    const auto count = std::clamp(tas.playerCount, 1, static_cast<int>(maxTasPlayers));
+    auto result = encodeHeader(tas, count);
+    auto& frames = result["frames"] = json::array();
+    for (const auto& frame : tas.frames) frames.push_back(encodeFrame(frame, count));
+    return result;
+}
+
+void JsonCodec::writeTas(std::ostream& out, const TasData& tas) {
+    // Limit temporary JSON allocations to one frame, even for long 8-car runs.
+    const auto count = std::clamp(tas.playerCount, 1, static_cast<int>(maxTasPlayers));
+    auto header = encodeHeader(tas, count).dump();
+    header.pop_back(); // Continue the root object with the frames array.
+    out << header << ",\"frames\":[";
+    bool first = true;
+    for (const auto& frame : tas.frames) {
+        if (!first) out << ',';
+        out << '\n' << encodeFrame(frame, count);
+        if (!out) return;
+        first = false;
+    }
+    out << "]}";
 }
 
 TasData JsonCodec::decodeTas(const json& value) {
@@ -266,6 +284,8 @@ json JsonCodec::encodeSettings(const PluginSettings& settings) {
     const auto& trigger = settings.triggers;
     const auto& popup = settings.popups;
     return {
+        {"check_updates", settings.checkUpdates},
+        {"auto_install", settings.autoInstall},
         {"triggers", {
             {"throttle", trigger.throttle}, {"steer", trigger.steer},
             {"pitch", trigger.pitch}, {"yaw", trigger.yaw}, {"roll", trigger.roll},
@@ -281,6 +301,8 @@ json JsonCodec::encodeSettings(const PluginSettings& settings) {
 
 PluginSettings JsonCodec::decodeSettings(const json& value) {
     PluginSettings settings;
+    settings.checkUpdates = value.value("check_updates", true);
+    settings.autoInstall = settings.checkUpdates && value.value("auto_install", false);
     const auto& trigger = value.at("triggers");
     settings.triggers.throttle = trigger.value("throttle", false);
     settings.triggers.steer = trigger.value("steer", false);

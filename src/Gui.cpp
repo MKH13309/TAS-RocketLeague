@@ -1,5 +1,7 @@
 #include "Plugin.h"
 
+#include <algorithm>
+
 std::string BakkesTasPlugin::GetPluginName() {
     return "TAS";
 }
@@ -28,6 +30,10 @@ void BakkesTasPlugin::RenderSettings() {
         redoChordDown_ = false;
     }
 
+    const auto& update = updater_.status();
+    if (update.available || update.installed) {
+        ImGui::TextWrapped("%s%s", update.message.c_str(), update.available ? " (see Settings)" : "");
+    }
     if (ImGui::BeginTabBar("TASTabs")) {
         if (ImGui::BeginTabItem("Controls")) {
             renderControls();
@@ -67,13 +73,14 @@ void BakkesTasPlugin::renderNewTasDialog() {
         return;
     }
 
+    ImGui::SetNextItemWidth(290);
     ImGui::InputText("Name", &newTasName_);
-    bool twoPlayers = newTasPlayerCount_ == 2;
-    if (ImGui::Checkbox("Two-player TAS", &twoPlayers)) {
-        newTasPlayerCount_ = twoPlayers ? 2 : 1;
-    }
-    if (twoPlayers) {
-        ImGui::TextDisabled("Requires an offline exhibition match with another car.");
+    ImGui::SetNextItemWidth(290);
+    ImGui::SliderInt("Players", &newTasPlayerCount_, 1, static_cast<int>(maxTasPlayers));
+    newTasPlayerCount_ = std::clamp(newTasPlayerCount_, 1, static_cast<int>(maxTasPlayers));
+    const int bots = newTasPlayerCount_ - 1;
+    if (bots) {
+        ImGui::TextDisabled("Requires an offline Exhibition with %d bot%s.", bots, bots == 1 ? "" : "s");
     }
 
     const bool needsAcknowledgement = settings_.popups.confirmNew && session_.isDirty();
@@ -85,7 +92,10 @@ void BakkesTasPlugin::renderNewTasDialog() {
     const bool canCreate = !newTasName_.empty() &&
         (!needsAcknowledgement || newTasAcknowledged_);
 
-    if (ImGui::Button("Create") && canCreate) {
+    if (!canCreate) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.45f);
+    const bool create = ImGui::Button("Create");
+    if (!canCreate) ImGui::PopStyleVar();
+    if (create && canCreate) {
         const auto name = newTasName_;
         const auto playerCount = newTasPlayerCount_;
         enqueue([this, name, playerCount] { createTas(name, playerCount); });
@@ -117,7 +127,7 @@ void BakkesTasPlugin::renderConfirmationDialog() {
             ImGui::TextWrapped("Load another TAS and discard unsaved changes?");
             break;
         case PendingAction::remove:
-            ImGui::TextWrapped("Delete this TAS JSON file permanently?");
+            ImGui::TextWrapped("Permanently delete %s?", actionFile_.filename().string().c_str());
             break;
         default:
             ImGui::TextUnformatted("Continue?");

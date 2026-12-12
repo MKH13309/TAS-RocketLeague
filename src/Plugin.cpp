@@ -23,7 +23,7 @@ struct BallCarTouchParams {
 BAKKESMOD_PLUGIN(
     BakkesTasPlugin,
     "TAS",
-    "1.0.0",
+    TAS_VERSION,
     PLUGINTYPE_FREEPLAY | PLUGINTYPE_CUSTOM_TRAINING
 )
 
@@ -52,6 +52,7 @@ void BakkesTasPlugin::onLoad() {
         notify("Settings could not be loaded: " + error, true);
     }
 
+    if (settings_.checkUpdates) updater_.start(settings_.autoInstall);
     refreshFiles();
     registerCommands();
     gameWrapper->HookEventWithCaller<CarWrapper>(
@@ -79,8 +80,9 @@ void BakkesTasPlugin::onLoad() {
 
 void BakkesTasPlugin::onUnload() {
     std::lock_guard<std::recursive_mutex> lock(stateMutex_);
+    updater_.wait();
     session_.stop();
-    WorldState::setSessionProtection(*gameWrapper, false);
+    world_.setSessionProtection(*gameWrapper, false);
     setGameSpeed(1.0f);
     gameWrapper->UnhookEvent("Function TAGame.Car_TA.SetVehicleInput");
     gameWrapper->UnhookEventPost("Function TAGame.Ball_TA.OnCarTouch");
@@ -128,14 +130,16 @@ void BakkesTasPlugin::registerCommands() {
     }, "Toggle replay and record speed", PERMISSION_ALL);
     cvarManager->registerNotifier("tas_player", [this](std::vector<std::string> args) {
         if (args.size() < 2) {
-            notify("Usage: tas_player 1 or tas_player 2", true);
+            notify("Usage: tas_player 1-8", true);
             return;
         }
         int player = 0;
         try {
-            player = std::stoi(args.back());
+            std::size_t end{};
+            player = std::stoi(args.back(), &end);
+            if (end != args.back().size()) player = 0;
         } catch (...) {
-            notify("Player must be 1 or 2", true);
+            notify("Player must be 1-8", true);
             return;
         }
         enqueue([this, player] {
@@ -144,14 +148,14 @@ void BakkesTasPlugin::registerCommands() {
                 notify("That player track is not available", true);
                 return;
             }
-            if (session_.isRunning()) {
-                notify("Stop the TAS before switching players", true);
+            if (session_.isRunning() || session_.hasPendingTake()) {
+                notify("Finish the current take before switching players", true);
                 return;
             }
             activePlayer_ = static_cast<std::size_t>(player - 1);
             notify("Active track: Player " + std::to_string(player));
         });
-    }, "Select active track: tas_player 1|2", PERMISSION_ALL);
+    }, "Select active track: tas_player 1-8", PERMISSION_ALL);
 }
 
 void BakkesTasPlugin::handleInput(
@@ -171,8 +175,8 @@ void BakkesTasPlugin::handleInput(
     const auto* tas = session_.loaded();
     if (car.memory_address != localCar.memory_address) {
         if (tas && tas->playerCount > 1 && session_.isRunning() &&
-            !injectingDummyInput_) {
-            *static_cast<ControllerInput*>(params) = ControllerInput{};
+            world_.trackOf(car.memory_address) && GameMode::current(*gameWrapper).id == "exhibition") {
+            world_.overrideBotInput(car.memory_address, *static_cast<ControllerInput*>(params));
         }
         return;
     }
@@ -196,17 +200,16 @@ void BakkesTasPlugin::handleInput(
         redoChordDown_ = false;
     }
 
-    if (session_.isRunning() && !GameMode::isSupported(*gameWrapper)) {
+    if (!session_.isRunning() || !tas) return;
+    const auto mode = GameMode::current(*gameWrapper);
+    if (mode.id.empty() || (tas->playerCount > 1 && mode.id != "exhibition")) {
         const bool discardTake = session_.hasPendingTake();
         session_.stop();
-        WorldState::setSessionProtection(*gameWrapper, false);
+        world_.setSessionProtection(*gameWrapper, false);
         if (discardTake) {
             session_.discardTake();
         }
         notify("TAS stopped because the current mode is not supported", true);
-        return;
-    }
-    if (!session_.isRunning() || !tas) {
         return;
     }
 
@@ -218,15 +221,13 @@ void BakkesTasPlugin::handleInput(
     }
     bool frameApplied = true;
     if (decision.replayFrame) {
-        injectingDummyInput_ = true;
-        frameApplied = WorldState::applyFrame(
+        frameApplied = world_.applyFrame(
             *gameWrapper, car, *tas, *decision.replayFrame, activePlayer_, input
         );
-        injectingDummyInput_ = false;
     }
     if (!frameApplied) {
         session_.stop();
-        WorldState::setSessionProtection(*gameWrapper, false);
+        world_.setSessionProtection(*gameWrapper, false);
         setGameSpeed(1.0f);
         notify("Replay stopped because frame state was unavailable", true);
         return;
@@ -241,19 +242,18 @@ void BakkesTasPlugin::handleInput(
             reference = &tas->frames[recordIndex];
         }
         TasFrame frame;
-        injectingDummyInput_ = true;
-        const bool frameCaptured = WorldState::captureFrame(
+        const bool frameCaptured = world_.captureFrame(
             *gameWrapper, car, input, *tas, reference, continuePastReference,
             activePlayer_, ballTrackLock_, frame
         );
-        injectingDummyInput_ = false;
         const auto recordedTouches = pendingBallTouchPlayers_;
         pendingBallTouchPlayers_ = 0;
         if (!frameCaptured) {
             session_.stop();
-            WorldState::setSessionProtection(*gameWrapper, false);
+            world_.setSessionProtection(*gameWrapper, false);
             setGameSpeed(1.0f);
-            notify("Recording stopped because player state was unavailable", true);
+            if (!session_.pendingFrames()) session_.discardTake();
+            notify("Recording stopped. Check all cars are still present", true);
             return;
         }
         frame.ballTouchPlayers |= recordedTouches;
@@ -274,19 +274,12 @@ void BakkesTasPlugin::handleBallTouch(BallWrapper ball, void* params) {
     }
 
     const auto* tas = session_.loaded();
-    const auto local = GameContext::localCar(*gameWrapper);
-    if (!tas || !local) {
-        return;
-    }
-
-    const auto playerCount = std::clamp(tas->playerCount, 1, 2);
-    const auto active = std::min(
-        activePlayer_,
-        static_cast<std::size_t>(playerCount - 1)
-    );
+    if (!tas) return;
     const auto* touch = static_cast<const BallCarTouchParams*>(params);
-    if (touch->hitCar == local.memory_address) {
-        pendingBallTouchPlayers_ |= 1U << active;
+    const auto track = world_.trackOf(touch->hitCar);
+    if (!track) return;
+    if (*track == activePlayer_) {
+        pendingBallTouchPlayers_ |= 1U << *track;
         if (!ballTrackLock_.released) {
             ballTrackLock_.release();
             cvarManager->log("[TAS] Ball path released by active-player touch");
@@ -295,9 +288,7 @@ void BakkesTasPlugin::handleBallTouch(BallWrapper ball, void* params) {
     }
 
     if (ballTrackLock_.released) {
-        if (playerCount > 1) {
-            pendingBallTouchPlayers_ |= 1U << (1 - active);
-        }
+        pendingBallTouchPlayers_ |= 1U << *track;
         return;
     }
     if (tas->frames.empty()) {

@@ -9,6 +9,7 @@ GameModeInfo GameMode::current(GameWrapper& game) {
     }
 
     auto currentServer = GameContext::server(game);
+    if (GameContext::isNetworked(game, currentServer)) return {};
     GameModeInfo info;
     const bool freeplay = game.IsInFreeplay();
     const bool customTraining = game.IsInCustomTraining() ||
@@ -22,7 +23,7 @@ GameModeInfo GameMode::current(GameWrapper& game) {
         }
     } else if (freeplay) {
         info.id = "freeplay";
-    } else if (currentServer && !GameContext::isNetworked(game, currentServer)) {
+    } else if (currentServer) {
         info.id = "exhibition";
     }
 

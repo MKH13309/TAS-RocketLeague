@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-constexpr std::size_t maxTasPlayers = 2;
+constexpr std::size_t maxTasPlayers = 8;
 
 struct VectorState {
     float x{};
@@ -164,6 +164,8 @@ struct BallTrackLock {
 };
 
 struct PluginSettings {
+    bool checkUpdates{true};
+    bool autoInstall{};
     TriggerSettings triggers;
     PopupSettings popups;
 };

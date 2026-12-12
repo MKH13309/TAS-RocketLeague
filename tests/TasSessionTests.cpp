@@ -1,9 +1,15 @@
 #include "JsonCodec.h"
-#include "TasSession.h"
+#include "JsonStore.h"
 
+#include <process.h>
+#include "TasSession.h"
+#include "TrackRoster.h"
+
+#include <fstream>
 #include <initializer_list>
 #include <iostream>
 #include <stdexcept>
+#include <sstream>
 
 namespace {
 void require(bool condition, const char* message) {
@@ -107,6 +113,192 @@ void testTwoPlayerHistory() {
     require(session.loaded()->recordedPlayers == 3U, "Player 2 mask should redo");
 }
 
+void testMultiCar() {
+    TrackRoster live;
+    live.add(0);
+    for (unsigned id = 1; id <= 9; ++id) {
+        live.add(id);
+        live.add(id);
+    }
+    require(live.count == 8 && !live.find(9), "Roster must ignore duplicates and overflow");
+    for (std::size_t count = 1; count <= 8; ++count) {
+        for (std::size_t active = 0; active < count; ++active) {
+            auto bound = live;
+            require(bound.select(count, active), "Roster selection failed");
+            require(bound.find(1) == active, "Local car must drive active track");
+            require(bound.find(active + 1) == 0, "Displaced bot must drive P1");
+            require(!bound.find(count + 1), "Extra car must not be controlled");
+            auto shuffled = live;
+            std::swap(shuffled.ids[1], shuffled.ids[7]);
+            require(bound.availableIn(shuffled, active), "Server order changed the tracks");
+            shuffled.ids[0] = 90;
+            require(!bound.availableIn(shuffled, active), "Local car change ignored");
+            if (count > 1) {
+                auto missing = live;
+                missing.ids[count - 1] = 91;
+                require(!bound.availableIn(missing, active), "Missing bot replaced silently");
+            }
+        }
+        TasData tas;
+        tas.playerCount = static_cast<int>(count);
+        tas.recordedPlayers = (1U << count) - 1;
+        TasFrame sample;
+        for (std::size_t i = 0; i < count; ++i) {
+            tas.startCars[i].boost = static_cast<float>(i + 1);
+            sample.players[i].input.steer = static_cast<float>(i) / 8;
+            sample.players[i].car.boost = static_cast<float>(i);
+            sample.markBallTouch(i);
+        }
+        tas.frames.push_back(sample);
+        auto json = JsonCodec::encodeTas(tas);
+        require(json["frames"][0]["players"].size() == count, "Extra track serialized");
+        std::ostringstream stream;
+        JsonCodec::writeTas(stream, tas);
+        require(nlohmann::json::parse(stream.str()) == json, "Streamed save differs");
+        const auto decoded = JsonCodec::decodeTas(json);
+        require(decoded.recordedPlayers == tas.recordedPlayers, "Lost recorded bits");
+        for (std::size_t i = 0; i < count; ++i) {
+            require(decoded.startCars[i].boost == i + 1, "Start car lost");
+            require(decoded.frames[0].players[i].car.boost == i, "Car lost");
+            require(decoded.frames[0].players[i].input.steer == sample.players[i].input.steer,
+                    "Input lost");
+            require(decoded.frames[0].ballTouchedBy(i), "Touch lost");
+        }
+        json["player_count"] = 9;
+        bool rejected = false;
+        try { JsonCodec::decodeTas(json); } catch (const std::exception&) { rejected = true; }
+        require(rejected, "Nine cars should be rejected");
+    }
+    require(!live.select(9, 0) && !live.select(8, 8), "Out of range selection");
+}
+
+void testPunchIn() {
+    TasData tas;
+    tas.playerCount = 8;
+    tas.recordedPlayers = 1;
+    tas.frames = {frame(1), frame(2), frame(3)};
+    tas.frames.back().markBallTouch(0);
+    std::ostringstream stream;
+    JsonCodec::writeTas(stream, tas);
+    require(nlohmann::json::parse(stream.str()) == JsonCodec::encodeTas(tas), "Multi-frame export");
+    TasSession session;
+    session.setTas(std::move(tas), false);
+    ControllerInput trigger{};
+    trigger.Jump = 1;
+    require(session.start(1), "Start at frame one");
+    require(session.advance(trigger, {}).beganRecording, "P8 should take over");
+    auto edited = session.loaded()->frames[1];
+    edited.players[7].car.rigidBody.location.x = 8;
+    edited.markBallTouch(7);
+    session.appendRecordedFrame(edited);
+    session.stop();
+    require(!session.commitTake(8), "Invalid track must not commit");
+    require(session.commitTake(7), "P8 commit failed");
+    requireFrames(session, 0, {1, 2, 3});
+    requireFrames(session, 7, {0, 8, 0});
+    require(session.loaded()->frames.back().ballTouchedBy(0), "Lost later touch");
+    require(session.loaded()->recordedPlayers == 129, "P8 bit missing");
+    require(session.undoLastTake(), "P8 undo failed");
+    require(session.loaded()->recordedPlayers == 1, "P8 bit not reverted");
+    requireFrames(session, 7, {0, 0, 0});
+    require(session.redoLastTake(), "P8 redo failed");
+    require(session.loaded()->frames[1].ballTouchedBy(7), "P8 touch missing after redo");
+    require(session.start(2), "Start extension");
+    require(session.advance(trigger, {}).beganRecording, "Start extension take");
+    session.appendRecordedFrame(frame(3));
+    session.appendRecordedFrame(frame(4));
+    session.stop();
+    require(session.commitTake(0), "Extend run");
+    requireFrames(session, 0, {1, 2, 3, 4});
+    require(session.moveHistoryTo(0), "Undo to start");
+    requireFrames(session, 0, {1, 2, 3});
+    require(session.moveHistoryTo(2), "Redo extension");
+    requireFrames(session, 7, {0, 8, 0, 0});
+    require(session.start(), "Restart");
+    require(!session.moveHistoryTo(0), "History should be locked during replay");
+    require(session.advance(trigger, {}).beganRecording, "Start empty take");
+    session.stop();
+    require(!session.commitTake(6), "Empty take recorded a track");
+    session.discardTake();
+}
+
+void testFileSave() {
+    namespace fs = std::filesystem;
+    const auto root = fs::current_path() / ("tas-save-test-" + std::to_string(_getpid()));
+    require(fs::create_directory(root), "Test directory unavailable");
+    JsonStore store(root);
+    std::string error;
+    TasData tas;
+    tas.name = "Eight cars";
+    tas.playerCount = 8;
+    const auto path = store.save(tas, error);
+    require(!path.empty() && store.load(path, error).has_value(), "Empty TAS save failed");
+    tas.frames.resize(3);
+    tas.frames[2].players[7].input.jump = true;
+    require(store.save(tas, error) == path, "Replacing existing file failed");
+    const auto loaded = store.load(path, error);
+    require(loaded && loaded->frames.size() == 3 && loaded->frames[2].players[7].input.jump,
+            "Streamed file did not round-trip");
+    tas.name = "SETTINGS";
+    require(store.save(tas, error).empty(), "Settings path was not protected");
+    fs::remove(path);
+    fs::remove(root);
+}
+
+void testFileGroups() {
+    namespace fs = std::filesystem;
+    const auto root = fs::current_path() / ("tas-group-test-" + std::to_string(_getpid()));
+    require(fs::create_directory(root), "Test directory unavailable");
+    JsonStore store(root);
+    std::string error;
+    TasData tas;
+    for (int i = 1; i <= 8; ++i) {
+        tas.playerCount = i;
+        tas.name = "Run" + std::to_string(i);
+        require(!store.save(tas, error).empty(), "Could not save group fixture");
+    }
+    tas.frames.resize(2);
+    std::ofstream(root / "Old eight.json") << JsonCodec::encodeTas(tas).dump(2);
+    std::ofstream(root / "Old solo.json") << R"({"frames":[{"car":{}}],"schema_version":2})";
+    std::ofstream(root / "Empty solo.json") << R"({"frames":[],"schema_version":2})";
+    std::ofstream(root / "Broken.json") << "{";
+    std::ofstream(root / "Unsupported.json") << R"({"player_count":9})";
+    require(store.saveSettings({}, error), "Could not save test settings");
+    auto groups = store.list(error);
+    require(error.empty(), "Could not scan grouped files");
+    require(groups[0].size() == 2, "Unrecognized files must remain accessible");
+    require(groups[1].size() == 3, "Legacy one-car runs missing");
+    require(groups[8].size() == 2 && groups[8].front().filename() == "Old eight.json",
+            "Older eight-car run missing or unsorted");
+    for (std::size_t count = 1; count <= 8; ++count) {
+        require(groups[count].back().filename() == ("Run" + std::to_string(count) + ".json"),
+                "Run listed under the wrong player count");
+        if (count > 1 && count < 8) require(groups[count].size() == 1, "Incorrect group size");
+    }
+    tas.name = "Run2";
+    tas.playerCount = 4;
+    require(!store.save(tas, error).empty(), "Could not re-save with a new count");
+    groups = store.list(error);
+    require(groups[2].empty() && groups[4].size() == 2, "Refresh kept stale player count");
+    for (const auto& group : groups) {
+        for (const auto& file : group) fs::remove(file);
+    }
+    fs::remove(root / "settings.json");
+    fs::remove(root);
+}
+
+void testSettings() {
+    auto json = JsonCodec::encodeSettings({});
+    json.erase("check_updates");
+    json.erase("auto_install");
+    const auto legacy = JsonCodec::decodeSettings(json);
+    require(legacy.checkUpdates && !legacy.autoInstall, "Old settings opted in to installs");
+    json["auto_install"] = true;
+    require(JsonCodec::decodeSettings(json).autoInstall, "Opt-in lost");
+    json["check_updates"] = false;
+    require(!JsonCodec::decodeSettings(json).autoInstall, "Updates should be disabled");
+}
+
 void testBallTrackLock() {
     BallTrackLock lock;
     lock.reset(true);
@@ -175,6 +367,11 @@ int main() {
     try {
         testHistory();
         testTwoPlayerHistory();
+        testMultiCar();
+        testPunchIn();
+        testFileSave();
+        testFileGroups();
+        testSettings();
         testBallTrackLock();
         testJson();
         std::cout << "TAS core tests passed\n";

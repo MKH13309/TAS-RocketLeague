@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Model.h"
+#include "TrackRoster.h"
 #include "bakkesmod/wrappers/GameWrapper.h"
 
 #include <cstddef>
@@ -9,26 +9,17 @@
 class WorldState {
 public:
     static bool capture(GameWrapper& game, TasData& tas, std::string& error);
-    static bool restore(
-        GameWrapper& game,
-        const TasData& tas,
-        std::size_t activePlayer,
-        std::string& error
-    );
-    static bool restoreFrame(
-        GameWrapper& game,
-        const TasData& tas,
-        const TasFrame& frame,
-        std::size_t activePlayer,
-        std::string& error
-    );
+    bool restore(GameWrapper& game, const TasData& tas, const TasFrame* frame,
+                 std::size_t activePlayer, std::string& error);
     static bool validate(GameWrapper& game, const TasData& tas, std::string& error);
-    static void setSessionProtection(GameWrapper& game, bool active);
+    void setSessionProtection(GameWrapper& game, bool active);
+    std::optional<std::size_t> trackOf(std::uintptr_t id) const { return roster_.find(id); }
+    void overrideBotInput(std::uintptr_t id, ControllerInput& input) const;
     static void restoreReferenceBall(
         class BallWrapper ball,
         const RigidState& state
     );
-    static bool captureFrame(
+    bool captureFrame(
         GameWrapper& game,
         class CarWrapper localCar,
         const ControllerInput& input,
@@ -39,7 +30,7 @@ public:
         BallTrackLock& ballLock,
         TasFrame& frame
     );
-    static bool applyFrame(
+    bool applyFrame(
         GameWrapper& game,
         class CarWrapper localCar,
         const TasData& tas,
@@ -49,7 +40,11 @@ public:
     );
 
 private:
-    static class CarWrapper otherCar(GameWrapper& game, class CarWrapper localCar);
+    TrackRoster roster_;
+    std::array<ControllerInput, maxTasPlayers> botInputs_{};
+    static TrackRoster collect(GameWrapper& game, class CarWrapper local, int count);
+    static bool bind(GameWrapper& game, class CarWrapper local, const TasData& tas,
+                     std::size_t active, TrackRoster& roster, std::string& error);
     static void keepSessionAlive(GameWrapper& game);
     static void setCollision(class RBActorWrapper actor, bool enabled);
     static void setBallActive(class BallWrapper ball, bool collisionsEnabled);

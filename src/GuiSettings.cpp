@@ -5,12 +5,17 @@ void BakkesTasPlugin::renderPluginSettings() {
     ImGui::TextWrapped("Selected inputs leave replay and begin a new recording branch.");
     ImGui::Separator();
     ImGui::Checkbox("Throttle", &trigger.throttle);
+    ImGui::SameLine();
     ImGui::Checkbox("Steer", &trigger.steer);
+    ImGui::SameLine();
     ImGui::Checkbox("Pitch", &trigger.pitch);
     ImGui::Checkbox("Yaw", &trigger.yaw);
+    ImGui::SameLine();
     ImGui::Checkbox("Roll", &trigger.roll);
     ImGui::Checkbox("Jump", &trigger.jump);
+    ImGui::SameLine();
     ImGui::Checkbox("Boost", &trigger.boost);
+    ImGui::SameLine();
     ImGui::Checkbox("Handbrake", &trigger.handbrake);
     ImGui::SliderFloat("Analog threshold", &trigger.analogThreshold, 0.01f, 0.95f, "%.2f");
 
@@ -23,6 +28,24 @@ void BakkesTasPlugin::renderPluginSettings() {
         ImGui::Checkbox("Confirm deleting a file", &popup.confirmDelete);
     }
 
+    ImGui::Spacing();
+    const auto& update = updater_.status();
+    ImGui::Text("TAS " TAS_VERSION " updates");
+    ImGui::Separator();
+    ImGui::TextWrapped("%s", update.message.c_str());
+    if (!updater_.busy() && !update.installed) {
+        if (ImGui::Button("Check now")) updater_.start(false);
+        if (update.available) {
+            ImGui::SameLine();
+            if (ImGui::Button("Install update")) updater_.start(true);
+        }
+    }
+    if (ImGui::Checkbox("Check GitHub Releases on load", &settings_.checkUpdates) &&
+        !settings_.checkUpdates) settings_.autoInstall = false;
+    if (settings_.checkUpdates) {
+        ImGui::Checkbox("Automatically install newer releases", &settings_.autoInstall);
+        ImGui::TextDisabled("Takes effect after restart. Previous DLL saved as TAS.dll.bak.");
+    }
     ImGui::Spacing();
     if (ImGui::Button("Save Settings")) {
         std::string error;

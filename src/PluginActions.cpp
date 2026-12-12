@@ -44,7 +44,7 @@ void BakkesTasPlugin::createTas(const std::string& name, int playerCount) {
     activePlayer_ = 0;
     startFrame_ = 0;
     historyTarget_ = 0;
-    notify(playerCount > 1 ? "New two-player TAS captured" : "New TAS captured");
+    notify("New TAS captured with " + std::to_string(playerCount) + " car(s)");
 }
 
 void BakkesTasPlugin::startTas() {
@@ -56,15 +56,15 @@ void BakkesTasPlugin::startTas() {
     activePlayer_ = std::min<std::size_t>(
         activePlayer_, static_cast<std::size_t>(tas->playerCount - 1)
     );
-    if (activePlayer_ == 1 && (tas->recordedPlayers & 1U) == 0) {
-        notify("Record and update Player 1 before recording Player 2", true);
+    if (activePlayer_ > 0 && (tas->recordedPlayers & 1U) == 0) {
+        notify("Record and update Player 1 before switching tracks", true);
         return;
     }
 
     const bool discardedTake = session_.hasPendingTake();
     if (session_.isRunning()) {
         session_.stop();
-        WorldState::setSessionProtection(*gameWrapper, false);
+        world_.setSessionProtection(*gameWrapper, false);
     }
     if (session_.hasPendingTake()) {
         session_.discardTake();
@@ -82,26 +82,18 @@ void BakkesTasPlugin::startTas() {
         return;
     }
 
-    const bool restored = startFrame_ == 0
-        ? WorldState::restore(*gameWrapper, *tas, activePlayer_, error)
-        : WorldState::restoreFrame(
-            *gameWrapper,
-            *tas,
-            tas->frames[static_cast<std::size_t>(startFrame_)],
-            activePlayer_,
-            error
-        );
-    if (!restored) {
+    const auto* start = startFrame_ == 0 ? nullptr : &tas->frames[startFrame_];
+    if (!world_.restore(*gameWrapper, *tas, start, activePlayer_, error)) {
         notify(error, true);
         return;
     }
     ballTrackLock_.reset(!tas->frames.empty());
     pendingBallTouchPlayers_ = 0;
-    WorldState::setSessionProtection(*gameWrapper, true);
+    world_.setSessionProtection(*gameWrapper, true);
     if (!session_.start(static_cast<std::size_t>(startFrame_))) {
-        WorldState::setSessionProtection(*gameWrapper, false);
+        world_.setSessionProtection(*gameWrapper, false);
         ballTrackLock_.reset(false);
-    pendingBallTouchPlayers_ = 0;
+        pendingBallTouchPlayers_ = 0;
         notify("TAS could not be started", true);
         return;
     }
@@ -117,14 +109,14 @@ void BakkesTasPlugin::startTas() {
 }
 
 void BakkesTasPlugin::stopTas() {
-    if (!session_.isRunning()) {
-        WorldState::setSessionProtection(*gameWrapper, false);
+    if (!session_.isRunning() && !session_.hasPendingTake()) {
+        world_.setSessionProtection(*gameWrapper, false);
         notify("TAS is already stopped", true);
         return;
     }
     const bool discardedTake = session_.hasPendingTake();
     session_.stop();
-    WorldState::setSessionProtection(*gameWrapper, false);
+    world_.setSessionProtection(*gameWrapper, false);
     ballTrackLock_.reset(false);
     pendingBallTouchPlayers_ = 0;
     if (discardedTake) {
@@ -136,6 +128,11 @@ void BakkesTasPlugin::stopTas() {
 }
 
 void BakkesTasPlugin::updateTas() {
+    if (!session_.isRunning() && session_.hasPendingTake() && !session_.pendingFrames()) {
+        session_.discardTake();
+        notify("No frames were recorded", true);
+        return;
+    }
     if (!session_.commitTake(activePlayer_)) {
         notify("No stopped take is ready to update", true);
         return;
@@ -151,7 +148,7 @@ void BakkesTasPlugin::updateTas() {
 void BakkesTasPlugin::stopAndUpdate() {
     if (session_.isRunning()) {
         session_.stop();
-        WorldState::setSessionProtection(*gameWrapper, false);
+        world_.setSessionProtection(*gameWrapper, false);
         alternateSpeed_ = false;
         setGameSpeed(1.0f);
     }
@@ -240,7 +237,8 @@ void BakkesTasPlugin::saveTas() {
     }
     session_.markSaved();
     refreshFiles();
-    selectedFile_ = path;
+    selectedFiles_[tas->playerCount] = path;
+    requestedFileTab_ = tas->playerCount;
     notify("Saved " + path.filename().string());
 }
 
@@ -257,7 +255,6 @@ void BakkesTasPlugin::loadTas(const std::filesystem::path& path) {
     session_.setTas(std::move(*tas), false);
     ballTrackLock_.reset(false);
     pendingBallTouchPlayers_ = 0;
-    selectedFile_ = path;
     activePlayer_ = 0;
     startFrame_ = 0;
     historyTarget_ = 0;
@@ -271,9 +268,6 @@ void BakkesTasPlugin::deleteTas(const std::filesystem::path& path) {
         notify("Delete failed: " + error, true);
         return;
     }
-    if (selectedFile_ == path) {
-        selectedFile_.clear();
-    }
     refreshFiles();
     notify("Deleted " + path.filename().string());
 }
@@ -281,6 +275,11 @@ void BakkesTasPlugin::deleteTas(const std::filesystem::path& path) {
 void BakkesTasPlugin::refreshFiles() {
     std::string error;
     files_ = store_.list(error);
+    for (std::size_t i = 0; i < files_.size(); ++i) {
+        const auto& group = files_[i];
+        auto& selected = selectedFiles_[i];
+        if (!std::binary_search(group.begin(), group.end(), selected)) selected.clear();
+    }
     if (!error.empty()) {
         notify("File scan failed: " + error, true);
     }

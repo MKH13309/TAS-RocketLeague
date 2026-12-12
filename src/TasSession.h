@@ -47,8 +47,9 @@ public:
 private:
     struct HistoryEntry {
         std::size_t branchFrame{};
+        std::size_t currentLength{};
         unsigned int alternateRecordedPlayers{};
-        std::vector<TasFrame> alternateTail;
+        std::vector<TasFrame> alternateFrames;
     };
 
     static constexpr std::size_t historyLimitBytes_ = 64ULL * 1024ULL * 1024ULL;
@@ -64,5 +65,6 @@ private:
 
     void beginRecording();
     bool swapHistory(std::deque<HistoryEntry>& from, std::deque<HistoryEntry>& to);
+    void exchangeFrames(HistoryEntry& entry);
     void trimHistory();
 };

@@ -23,10 +23,6 @@ Vector toVector(const VectorState& value) {
     return {value.x, value.y, value.z};
 }
 
-std::size_t selectedPlayer(const TasData& tas, std::size_t requested) {
-    return tas.playerCount > 1 ? std::min<std::size_t>(requested, 1) : 0;
-}
-
 float hitboxError(Vector extent, Vector dimensions, float scale) {
     const auto dx = (extent.X * scale - dimensions.X) / dimensions.X;
     const auto dy = (extent.Y * scale - dimensions.Y) / dimensions.Y;
@@ -51,90 +47,74 @@ bool WorldState::capture(GameWrapper& game, TasData& tas, std::string& error) {
         return false;
     }
 
+    TrackRoster roster;
+    if (!bind(game, local, tas, 0, roster, error)) return false;
     tas.expected = currentCompatibility(game, local);
-    tas.startCars[0] = captureCar(local);
     tas.ball = captureRigid(currentBall);
     tas.recordedPlayers = 0;
-    if (tas.playerCount > 1) {
-        auto opponent = otherCar(game, local);
-        if (!opponent) {
-            error = "Start an offline exhibition match with an opponent first";
-            return false;
-        }
-        tas.startCars[1] = captureCar(opponent);
+    for (std::size_t i = 0; i < roster.count; ++i) {
+        tas.startCars[i] = captureCar(CarWrapper(roster.ids[i]));
     }
     return true;
 }
 
-bool WorldState::restore(
-    GameWrapper& game,
-    const TasData& tas,
-    std::size_t activePlayer,
-    std::string& error
-) {
-    if (!GameMode::requireSupported(game, error)) {
+TrackRoster WorldState::collect(GameWrapper& game, CarWrapper local, int count) {
+    TrackRoster live;
+    if (!local) return live;
+    live.add(local.memory_address);
+    if (count <= 1) return live;
+    auto server = GameContext::server(game);
+    if (!server) return live;
+    auto cars = server.GetCars();
+    for (int i = 0; i < cars.Count() && live.count < maxTasPlayers; ++i) {
+        auto car = cars.Get(i);
+        if (!car || car.memory_address == local.memory_address) continue;
+        auto pri = car.GetPRI();
+        if (pri && pri.GetbBot()) live.add(car.memory_address);
+    }
+    return live;
+}
+
+bool WorldState::bind(GameWrapper& game, CarWrapper local, const TasData& tas,
+                      std::size_t active, TrackRoster& roster, std::string& error) {
+    if (tas.playerCount > 1 && GameMode::current(game).id != "exhibition") {
+        error = "Multiple cars require an offline Exhibition with bots";
         return false;
     }
+    auto live = collect(game, local, tas.playerCount);
+    if (!live.select(tas.playerCount, active)) {
+        error = "TAS needs " + std::to_string(tas.playerCount - 1) +
+                " bots. Found " + std::to_string(live.count ? live.count - 1 : 0);
+        return false;
+    }
+    roster = live;
+    return true;
+}
+
+bool WorldState::restore(GameWrapper& game, const TasData& tas, const TasFrame* frame,
+                         std::size_t activePlayer, std::string& error) {
+    if (!GameMode::requireSupported(game, error)) return false;
     auto local = GameContext::localCar(game);
     auto currentBall = GameContext::ball(game);
     if (!local || !currentBall) {
         error = "The local car or ball is not available";
         return false;
     }
-
-    const auto active = selectedPlayer(tas, activePlayer);
-    applyCar(local, tas.startCars[active]);
-    setCollision(local, true);
-    ControllerInput neutral{};
-    local.SetInput(neutral);
-    if (tas.playerCount > 1) {
-        auto opponent = otherCar(game, local);
-        if (!opponent) {
-            error = "The second car is not available";
-            return false;
-        }
-        applyCar(opponent, tas.startCars[1 - active]);
-        setCollision(opponent, true);
-        opponent.SetInput(neutral);
+    if (!bind(game, local, tas, activePlayer, roster_, error)) return false;
+    botInputs_ = {};
+    for (std::size_t i = 0; i < roster_.count; ++i) {
+        CarWrapper car(roster_.ids[i]);
+        applyCar(car, frame ? frame->players[i].car : tas.startCars[i]);
+        setCollision(car, true);
+        car.SetInput(botInputs_[i]);
     }
-    applyBall(currentBall, tas.ball, true);
+    applyBall(currentBall, frame ? frame->ball : tas.ball, true);
     return true;
 }
 
-bool WorldState::restoreFrame(
-    GameWrapper& game,
-    const TasData& tas,
-    const TasFrame& frame,
-    std::size_t activePlayer,
-    std::string& error
-) {
-    if (!GameMode::requireSupported(game, error)) {
-        return false;
-    }
-    auto local = GameContext::localCar(game);
-    auto currentBall = GameContext::ball(game);
-    if (!local || !currentBall) {
-        error = "The local car or ball is not available";
-        return false;
-    }
-
-    const auto active = selectedPlayer(tas, activePlayer);
-    applyCar(local, frame.players[active].car);
-    setCollision(local, true);
-    ControllerInput neutral{};
-    local.SetInput(neutral);
-    if (tas.playerCount > 1) {
-        auto opponent = otherCar(game, local);
-        if (!opponent) {
-            error = "The second car is not available";
-            return false;
-        }
-        applyCar(opponent, frame.players[1 - active].car);
-        setCollision(opponent, true);
-        opponent.SetInput(neutral);
-    }
-    applyBall(currentBall, frame.ball, true);
-    return true;
+void WorldState::overrideBotInput(std::uintptr_t id, ControllerInput& input) const {
+    // Bots can send their own input again after the local car's tick.
+    if (auto track = trackOf(id)) input = botInputs_[*track];
 }
 
 bool WorldState::validate(GameWrapper& game, const TasData& tas, std::string& error) {
@@ -146,11 +126,6 @@ bool WorldState::validate(GameWrapper& game, const TasData& tas, std::string& er
         error = "The local car is not available";
         return false;
     }
-    if (tas.playerCount > 1 && !otherCar(game, local)) {
-        error = "This two-player TAS needs a second car";
-        return false;
-    }
-
     const auto current = currentCompatibility(game, local);
     if (std::abs(current.steerSensitivity - tas.expected.steerSensitivity) > 0.001f) {
         error = "Steering sensitivity mismatch";
@@ -165,7 +140,12 @@ bool WorldState::validate(GameWrapper& game, const TasData& tas, std::string& er
 
 void WorldState::setSessionProtection(GameWrapper& game, bool active) {
     auto server = GameContext::server(game);
-    if (server && GameMode::current(game).id == "exhibition") {
+    if (!roster_.count) return;
+    if (!server || !GameMode::isSupported(game)) {
+        roster_ = {};
+        return;
+    }
+    if (GameMode::current(game).id == "exhibition") {
         if (active) {
             server.DisableGoalReset();
             server.SetbRoundActive(true);
@@ -174,13 +154,13 @@ void WorldState::setSessionProtection(GameWrapper& game, bool active) {
         }
     }
 
-    auto local = GameContext::localCar(game);
-    if (local) {
-        setCollision(local, true);
-        auto opponent = otherCar(game, local);
-        if (opponent) {
-            setCollision(opponent, true);
+    if (!active) {
+        auto cars = server.GetCars();
+        for (int i = 0; i < cars.Count(); ++i) {
+            auto car = cars.Get(i);
+            if (car && trackOf(car.memory_address)) setCollision(car, true);
         }
+        roster_ = {};
     }
     auto currentBall = GameContext::ball(game, server);
     if (currentBall) {
@@ -209,7 +189,8 @@ bool WorldState::captureFrame(
     TasFrame& frame
 ) {
     auto currentBall = GameContext::ball(game);
-    if (!local || !currentBall) {
+    if (!local || !currentBall ||
+        !roster_.availableIn(collect(game, local, tas.playerCount), activePlayer)) {
         return false;
     }
 
@@ -219,37 +200,34 @@ bool WorldState::captureFrame(
         ballLock.reset(false);
     }
 
-    const auto active = selectedPlayer(tas, activePlayer);
+    const auto active = activePlayer;
     if (reference && !ballLock.released && reference->ballTouchedBy(active)) {
         ballLock.release();
     }
     const bool referenceBallLocked = reference && !ballLock.released;
     frame = reference ? *reference : TasFrame{};
-    frame.clearBallTouch(active);
+    if (referenceBallLocked) {
+        frame.clearBallTouch(active);
+    } else {
+        // Old touches from other cars belong to the old ball path.
+        frame.ballTouchPlayers = 0;
+    }
     frame.players[active].input = InputFrame::capture(input);
     frame.players[active].car = captureCar(local);
 
-    if (tas.playerCount > 1) {
-        auto opponent = otherCar(game, local);
-        if (!opponent) {
-            return false;
-        }
-        const auto inactive = 1 - active;
+    for (std::size_t i = 0; i < roster_.count; ++i) {
+        if (i == active) continue;
+        CarWrapper bot(roster_.ids[i]);
         if (reference) {
-            applyCar(opponent, reference->players[inactive].car);
+            applyCar(bot, frame.players[i].car);
         } else if (!continuePastReference) {
-            applyCar(opponent, tas.startCars[inactive]);
+            applyCar(bot, tas.startCars[i]);
         }
-        setCollision(opponent, !referenceBallLocked);
-        ControllerInput dummyInput{};
-        if (reference) {
-            reference->players[inactive].input.apply(dummyInput);
-        }
-        opponent.SetInput(dummyInput);
-        frame.players[inactive].car = captureCar(opponent);
-        if (!reference) {
-            frame.players[inactive].input = {};
-        }
+        setCollision(bot, !referenceBallLocked);
+        botInputs_[i] = {};
+        frame.players[i].input.apply(botInputs_[i]);
+        bot.SetInput(botInputs_[i]);
+        if (!reference) frame.players[i].car = captureCar(bot);
     }
 
     if (referenceBallLocked) {
@@ -271,44 +249,27 @@ bool WorldState::applyFrame(
     ControllerInput& input
 ) {
     auto currentBall = GameContext::ball(game);
-    if (!local || !currentBall) {
+    if (!local || !currentBall ||
+        !roster_.availableIn(collect(game, local, tas.playerCount), activePlayer)) {
         return false;
     }
 
     keepSessionAlive(game);
-    const auto active = selectedPlayer(tas, activePlayer);
+    const auto active = activePlayer;
     applyCar(local, frame.players[active].car);
     setCollision(local, false);
     frame.players[active].input.apply(input);
-    if (tas.playerCount > 1) {
-        auto opponent = otherCar(game, local);
-        if (!opponent) {
-            return false;
-        }
-        const auto inactive = 1 - active;
-        applyCar(opponent, frame.players[inactive].car);
-        setCollision(opponent, false);
-        ControllerInput dummyInput{};
-        frame.players[inactive].input.apply(dummyInput);
-        opponent.SetInput(dummyInput);
+    for (std::size_t i = 0; i < roster_.count; ++i) {
+        if (i == active) continue;
+        CarWrapper bot(roster_.ids[i]);
+        applyCar(bot, frame.players[i].car);
+        setCollision(bot, false);
+        botInputs_[i] = {};
+        frame.players[i].input.apply(botInputs_[i]);
+        bot.SetInput(botInputs_[i]);
     }
     applyBall(currentBall, frame.ball, false);
     return true;
-}
-
-CarWrapper WorldState::otherCar(GameWrapper& game, CarWrapper local) {
-    auto server = GameContext::server(game);
-    if (!server || !local) {
-        return CarWrapper(0);
-    }
-    auto cars = server.GetCars();
-    for (int index = 0; index < cars.Count(); ++index) {
-        auto candidate = cars.Get(index);
-        if (candidate && candidate.memory_address != local.memory_address) {
-            return candidate;
-        }
-    }
-    return CarWrapper(0);
 }
 
 void WorldState::keepSessionAlive(GameWrapper& game) {

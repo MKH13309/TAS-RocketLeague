@@ -1,7 +1,6 @@
 #include "TasSession.h"
 
 #include <algorithm>
-#include <iterator>
 #include <utility>
 
 void TasSession::setTas(TasData tas, bool dirty) {
@@ -72,7 +71,7 @@ void TasSession::appendRecordedFrame(TasFrame frame) {
 }
 
 bool TasSession::commitTake(std::size_t playerIndex) {
-    if (!tas_ || mode_ != RunMode::idle || !recordingStarted_ ||
+    if (!tas_ || mode_ != RunMode::idle || !recordingStarted_ || take_.empty() ||
         playerIndex >= static_cast<std::size_t>(tas_->playerCount)) {
         return false;
     }
@@ -80,24 +79,13 @@ bool TasSession::commitTake(std::size_t playerIndex) {
     const auto branch = std::min(branchFrame_, tas_->frames.size());
     HistoryEntry history;
     history.branchFrame = branch;
-    history.alternateRecordedPlayers = tas_->recordedPlayers;
-    history.alternateTail.reserve(tas_->frames.size() - branch);
-    history.alternateTail.insert(
-        history.alternateTail.end(),
-        std::make_move_iterator(tas_->frames.begin() + static_cast<std::ptrdiff_t>(branch)),
-        std::make_move_iterator(tas_->frames.end())
-    );
-
-    tas_->frames.erase(
-        tas_->frames.begin() + static_cast<std::ptrdiff_t>(branch),
-        tas_->frames.end()
-    );
-    tas_->frames.insert(
-        tas_->frames.end(),
-        std::make_move_iterator(take_.begin()),
-        std::make_move_iterator(take_.end())
-    );
-    tas_->recordedPlayers |= 1U << playerIndex;
+    // Multi-car edits are punch-ins. Keep the shared timeline beyond a short
+    // take and retain single-car truncation for existing solo workflows.
+    const auto remaining = tas_->frames.size() - branch;
+    history.currentLength = tas_->playerCount > 1 ? std::min(remaining, take_.size()) : remaining;
+    history.alternateRecordedPlayers = tas_->recordedPlayers | (1U << playerIndex);
+    history.alternateFrames = std::move(take_);
+    exchangeFrames(history);
     undoStack_.push_back(std::move(history));
     redoStack_.clear();
     std::vector<TasFrame>().swap(take_);
@@ -118,6 +106,7 @@ bool TasSession::redoLastTake() {
 }
 
 bool TasSession::moveHistoryTo(std::size_t position) {
+    if (isRunning() || hasPendingTake()) return false;
     const auto target = std::min(position, historyLength());
     bool changed = false;
     while (undoStack_.size() > target) {
@@ -203,7 +192,7 @@ std::size_t TasSession::historyMemoryBytes() const {
     const auto bytes = [](const auto& stack) {
         std::size_t result = 0;
         for (const auto& entry : stack) {
-            result += entry.alternateTail.capacity() * sizeof(TasFrame);
+            result += entry.alternateFrames.capacity() * sizeof(TasFrame);
         }
         return result;
     };
@@ -227,32 +216,37 @@ bool TasSession::swapHistory(
 
     auto history = std::move(from.back());
     from.pop_back();
-    const auto branch = std::min(history.branchFrame, tas_->frames.size());
-    std::vector<TasFrame> currentTail;
-    currentTail.reserve(tas_->frames.size() - branch);
-    currentTail.insert(
-        currentTail.end(),
-        std::make_move_iterator(tas_->frames.begin() + static_cast<std::ptrdiff_t>(branch)),
-        std::make_move_iterator(tas_->frames.end())
-    );
-    tas_->frames.erase(
-        tas_->frames.begin() + static_cast<std::ptrdiff_t>(branch),
-        tas_->frames.end()
-    );
-    tas_->frames.insert(
-        tas_->frames.end(),
-        std::make_move_iterator(history.alternateTail.begin()),
-        std::make_move_iterator(history.alternateTail.end())
-    );
-    const auto currentRecordedPlayers = tas_->recordedPlayers;
-    tas_->recordedPlayers = history.alternateRecordedPlayers;
-    history.alternateRecordedPlayers = currentRecordedPlayers;
-    history.alternateTail = std::move(currentTail);
+    exchangeFrames(history);
     to.push_back(std::move(history));
     dirty_ = true;
     cursor_ = 0;
     branchFrame_ = 0;
     return true;
+}
+
+void TasSession::exchangeFrames(HistoryEntry& entry) {
+    auto& frames = tas_->frames;
+    auto& replacement = entry.alternateFrames;
+    if (entry.branchFrame == 0 && entry.currentLength == frames.size()) {
+        // Avoid copying an entire run on its first commit, undo or redo.
+        frames.swap(replacement);
+        entry.currentLength = frames.size();
+        std::swap(tas_->recordedPlayers, entry.alternateRecordedPlayers);
+        return;
+    }
+    const auto first = frames.begin() + static_cast<std::ptrdiff_t>(entry.branchFrame);
+    const auto last = first + static_cast<std::ptrdiff_t>(entry.currentLength);
+    if (replacement.size() == entry.currentLength) {
+        std::swap_ranges(first, last, replacement.begin());
+    } else {
+        // Only edits reaching the end of the run can change its length.
+        std::vector<TasFrame> previous(first, last);
+        frames.erase(first, last);
+        frames.insert(frames.end(), replacement.begin(), replacement.end());
+        entry.currentLength = replacement.size();
+        replacement = std::move(previous);
+    }
+    std::swap(tas_->recordedPlayers, entry.alternateRecordedPlayers);
 }
 
 void TasSession::trimHistory() {
