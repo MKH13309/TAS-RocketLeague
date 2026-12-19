@@ -209,6 +209,24 @@ void BakkesTasPlugin::moveHistoryTo(int position) {
     );
 }
 
+void BakkesTasPlugin::setMemoryLimitMb(std::size_t limitMb) {
+    const auto trimmed = session_.setHistoryLimitMb(limitMb);
+    const auto applied = session_.historyLimitMb();
+    settings_.historyLimitMb = applied;
+    historyTarget_ = static_cast<int>(session_.historyPosition());
+    std::string message = "History memory limit set to " + std::to_string(applied) + " MB";
+    if (trimmed > 0) {
+        message += " (trimmed " + std::to_string(trimmed) +
+            (trimmed == 1 ? " revision)" : " revisions)");
+    }
+    std::string error;
+    if (!store_.saveSettings(settings_, error)) {
+        notify(message + ", but settings save failed: " + error, true);
+        return;
+    }
+    notify(message);
+}
+
 void BakkesTasPlugin::toggleSpeed() {
     if (!session_.isRunning()) {
         notify("Start a TAS before changing speed", true);

@@ -107,11 +107,15 @@ json encodeFrame(const TasFrame& frame, int playerCount) {
     for (int index = 0; index < playerCount; ++index) {
         players.push_back(encodePlayer(frame.players[static_cast<std::size_t>(index)]));
     }
-    return {
+    json result = {
         {"players", std::move(players)},
         {"ball", encodeRigid(frame.ball)},
         {"ball_touch_players", frame.ballTouchPlayers}
     };
+    if (frame.ballHidden) {
+        result["ball_hidden"] = true;
+    }
+    return result;
 }
 
 TasFrame decodeFrameV3(const json& value, int playerCount) {
@@ -126,6 +130,7 @@ TasFrame decodeFrameV3(const json& value, int playerCount) {
     frame.ball = decodeRigid(value.at("ball"));
     frame.ballTouchPlayers = value.value("ball_touch_players", 0U);
     frame.ballTouchPlayers &= (1U << playerCount) - 1U;
+    frame.ballHidden = value.value("ball_hidden", false);
     return frame;
 }
 
@@ -286,6 +291,7 @@ json JsonCodec::encodeSettings(const PluginSettings& settings) {
     return {
         {"check_updates", settings.checkUpdates},
         {"auto_install", settings.autoInstall},
+        {"history_limit_mb", settings.historyLimitMb},
         {"triggers", {
             {"throttle", trigger.throttle}, {"steer", trigger.steer},
             {"pitch", trigger.pitch}, {"yaw", trigger.yaw}, {"roll", trigger.roll},
@@ -303,6 +309,11 @@ PluginSettings JsonCodec::decodeSettings(const json& value) {
     PluginSettings settings;
     settings.checkUpdates = value.value("check_updates", true);
     settings.autoInstall = settings.checkUpdates && value.value("auto_install", false);
+    settings.historyLimitMb = std::clamp(
+        value.value("history_limit_mb", defaultHistoryLimitMb),
+        minHistoryLimitMb,
+        maxHistoryLimitMb
+    );
     const auto& trigger = value.at("triggers");
     settings.triggers.throttle = trigger.value("throttle", false);
     settings.triggers.steer = trigger.value("steer", false);

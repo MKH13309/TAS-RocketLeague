@@ -26,6 +26,7 @@ public:
     bool redoLastTake();
     bool moveHistoryTo(std::size_t position);
     void discardTake();
+    std::size_t setHistoryLimitMb(std::size_t limitMb);
     void markDirty();
     void markSaved();
 
@@ -43,6 +44,7 @@ public:
     std::size_t historyPosition() const;
     std::size_t historyLength() const;
     std::size_t historyMemoryBytes() const;
+    std::size_t historyLimitMb() const;
 
 private:
     struct HistoryEntry {
@@ -52,7 +54,8 @@ private:
         std::vector<TasFrame> alternateFrames;
     };
 
-    static constexpr std::size_t historyLimitBytes_ = 64ULL * 1024ULL * 1024ULL;
+    static constexpr std::size_t bytesPerMb_ = 1024ULL * 1024ULL;
+    std::size_t historyLimitBytes_{defaultHistoryLimitMb * bytesPerMb_};
     std::optional<TasData> tas_;
     RunMode mode_{RunMode::idle};
     std::size_t cursor_{};
@@ -66,5 +69,5 @@ private:
     void beginRecording();
     bool swapHistory(std::deque<HistoryEntry>& from, std::deque<HistoryEntry>& to);
     void exchangeFrames(HistoryEntry& entry);
-    void trimHistory();
+    std::size_t trimHistory();
 };

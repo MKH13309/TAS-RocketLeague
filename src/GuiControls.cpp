@@ -127,6 +127,7 @@ void BakkesTasPlugin::renderControls() {
         static_cast<std::size_t>(std::numeric_limits<int>::max())
     );
     const auto historyLength = static_cast<int>(historyLengthValue);
+    const auto limitMb = session_.historyLimitMb();
     if (historyLength > 0) {
         historyTarget_ = std::clamp(historyTarget_, 0, historyLength);
         if (!idle) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.4f);
@@ -141,10 +142,17 @@ void BakkesTasPlugin::renderControls() {
         if (actionButton("Undo", session_.canUndo())) enqueue([this] { undoLastTake(); });
         ImGui::SameLine();
         if (actionButton("Redo", session_.canRedo())) enqueue([this] { redoLastTake(); });
-        sameLineIfFits("Revision 000 / 000, 00.00 MB RAM (64 MB limit)");
+        const auto statusProbe =
+            "Revision 000 / 000, 000.00 MB RAM (" + std::to_string(limitMb) + " MB limit)";
+        sameLineIfFits(statusProbe.c_str());
     }
-    ImGui::TextDisabled("Revision %zu / %zu, %.2f MB RAM (64 MB limit)", session_.historyPosition(),
-                        session_.historyLength(), session_.historyMemoryBytes() / (1024.0 * 1024.0));
+    ImGui::TextDisabled(
+        "Revision %zu / %zu, %.2f MB RAM (%zu MB limit)",
+        session_.historyPosition(),
+        session_.historyLength(),
+        session_.historyMemoryBytes() / (1024.0 * 1024.0),
+        limitMb
+    );
 
     ImGui::Spacing();
     if (ImGui::SliderFloat("Replay speed", &tas->replaySpeed, 0.05f, 1.0f, "%.2fx")) {

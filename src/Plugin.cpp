@@ -8,7 +8,9 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <system_error>
 #include <utility>
@@ -51,6 +53,7 @@ void BakkesTasPlugin::onLoad() {
     } else if (!error.empty()) {
         notify("Settings could not be loaded: " + error, true);
     }
+    session_.setHistoryLimitMb(settings_.historyLimitMb);
 
     if (settings_.checkUpdates) updater_.start(settings_.autoInstall);
     refreshFiles();
@@ -67,6 +70,41 @@ void BakkesTasPlugin::onLoad() {
             handleBallTouch(ball, params);
         }
     );
+    const auto onExplode = [this](BallWrapper ball, void*, std::string eventName) {
+        handleBallExploded(ball, eventName);
+    };
+    gameWrapper->HookEventWithCallerPost<BallWrapper>("Function TAGame.Ball_TA.Explode", onExplode);
+    gameWrapper->HookEventWithCallerPost<BallWrapper>("Function TAGame.Ball_TA.DoExplode", onExplode);
+    gameWrapper->HookEventWithCallerPost<BallWrapper>(
+        "Function TAGame.Ball_TA.EventHitGoal",
+        [this](BallWrapper ball, void*, std::string eventName) {
+            std::lock_guard<std::recursive_mutex> lock(stateMutex_);
+            if (!ball || !session_.isRunning()) {
+                return;
+            }
+            const auto loc = ball.GetLocation();
+            cvarManager->log(
+                "[TAS] EventHitGoal (" + eventName +
+                ") hidden=" + std::to_string(ball.GetbHidden() != 0) +
+                " hiddenSelf=" + std::to_string(ball.GetbHiddenSelf() != 0) +
+                " endHidden=" + std::to_string(ball.GetbEndOfGameHidden() != 0) +
+                " fadeOut=" + std::to_string(ball.GetbFadeOut() != 0) +
+                " frozen=" + std::to_string(ball.GetbFrozen() != 0) +
+                " sleep=" + std::to_string(ball.GetRBState().bSleeping != 0) +
+                " loc=(" + std::to_string(loc.X) + "," +
+                std::to_string(loc.Y) + "," + std::to_string(loc.Z) + ")"
+            );
+        }
+    );
+    const auto onBallReset = [this](const std::string&) {
+        handleBallReset();
+    };
+    gameWrapper->HookEvent("Function TAGame.GameEvent_Soccar_TA.StartNewRound", onBallReset);
+    gameWrapper->HookEvent("Function TAGame.GameEvent_TrainingEditor_TA.StartNewRound", onBallReset);
+    gameWrapper->HookEvent("Function TAGame.GameEvent_Tutorial_TA.StartNewRound", onBallReset);
+    gameWrapper->HookEvent("Function TAGame.GameEvent_Soccar_TA.ResetBalls", onBallReset);
+    gameWrapper->HookEvent("Function TAGame.GameEvent_TrainingEditor_TA.ResetBalls", onBallReset);
+    gameWrapper->HookEvent("Function TAGame.GameEvent_Tutorial_TA.ResetBalls", onBallReset);
     const auto stopOnDestroy = [this](const std::string&) {
         std::lock_guard<std::recursive_mutex> lock(stateMutex_);
         if (session_.isRunning()) {
@@ -83,9 +121,19 @@ void BakkesTasPlugin::onUnload() {
     updater_.wait();
     session_.stop();
     world_.setSessionProtection(*gameWrapper, false);
+    world_.onBallReset(*gameWrapper);
     setGameSpeed(1.0f);
     gameWrapper->UnhookEvent("Function TAGame.Car_TA.SetVehicleInput");
     gameWrapper->UnhookEventPost("Function TAGame.Ball_TA.OnCarTouch");
+    gameWrapper->UnhookEventPost("Function TAGame.Ball_TA.Explode");
+    gameWrapper->UnhookEventPost("Function TAGame.Ball_TA.DoExplode");
+    gameWrapper->UnhookEventPost("Function TAGame.Ball_TA.EventHitGoal");
+    gameWrapper->UnhookEvent("Function TAGame.GameEvent_Soccar_TA.StartNewRound");
+    gameWrapper->UnhookEvent("Function TAGame.GameEvent_TrainingEditor_TA.StartNewRound");
+    gameWrapper->UnhookEvent("Function TAGame.GameEvent_Tutorial_TA.StartNewRound");
+    gameWrapper->UnhookEvent("Function TAGame.GameEvent_Soccar_TA.ResetBalls");
+    gameWrapper->UnhookEvent("Function TAGame.GameEvent_TrainingEditor_TA.ResetBalls");
+    gameWrapper->UnhookEvent("Function TAGame.GameEvent_Tutorial_TA.ResetBalls");
     gameWrapper->UnhookEvent("Function TAGame.GameEvent_Tutorial_TA.Destroyed");
     gameWrapper->UnhookEvent("Function TAGame.GameEvent_Soccar_TA.Destroyed");
 }
@@ -128,6 +176,45 @@ void BakkesTasPlugin::registerCommands() {
     cvarManager->registerNotifier("tas_changespeed", [this](std::vector<std::string>) {
         enqueue([this] { toggleSpeed(); });
     }, "Toggle replay and record speed", PERMISSION_ALL);
+    cvarManager->registerNotifier("tas_memory", [this](std::vector<std::string> args) {
+        if (args.size() == 1) {
+            enqueue([this] {
+                char buffer[96]{};
+                std::snprintf(
+                    buffer,
+                    sizeof(buffer),
+                    "History memory: %.2f MB / %zu MB",
+                    session_.historyMemoryBytes() / (1024.0 * 1024.0),
+                    session_.historyLimitMb()
+                );
+                notify(buffer);
+            });
+            return;
+        }
+        if (args.size() != 2) {
+            notify(
+                "Usage: tas_memory [" + std::to_string(minHistoryLimitMb) + "-" +
+                std::to_string(maxHistoryLimitMb) + "]",
+                true
+            );
+            return;
+        }
+        std::size_t limitMb = 0;
+        const auto& raw = args[1];
+        const auto* begin = raw.data();
+        const auto* end = begin + raw.size();
+        const auto [ptr, ec] = std::from_chars(begin, end, limitMb);
+        if (ec != std::errc{} || ptr != end ||
+            limitMb < minHistoryLimitMb || limitMb > maxHistoryLimitMb) {
+            notify(
+                "Memory limit must be " + std::to_string(minHistoryLimitMb) + "-" +
+                std::to_string(maxHistoryLimitMb) + " MB",
+                true
+            );
+            return;
+        }
+        enqueue([this, limitMb] { setMemoryLimitMb(limitMb); });
+    }, "View or set history memory limit in MB: tas_memory [mb]", PERMISSION_ALL);
     cvarManager->registerNotifier("tas_player", [this](std::vector<std::string> args) {
         if (args.size() < 2) {
             notify("Usage: tas_player 1-8", true);
@@ -300,7 +387,45 @@ void BakkesTasPlugin::handleBallTouch(BallWrapper ball, void* params) {
         ballTrackLock_.reset(false);
         return;
     }
-    WorldState::restoreReferenceBall(ball, tas->frames[referenceIndex].ball);
+    world_.restoreReferenceBall(
+        ball,
+        tas->frames[referenceIndex].ball,
+        tas->frames[referenceIndex].ballHidden
+    );
+}
+
+void BakkesTasPlugin::handleBallExploded(BallWrapper ball, const std::string& eventName) {
+    std::lock_guard<std::recursive_mutex> lock(stateMutex_);
+    if (!ball || !session_.isRunning()) {
+        return;
+    }
+    const bool hidden = ball.GetbHidden() != 0;
+    const bool hiddenSelf = ball.GetbHiddenSelf() != 0;
+    const bool endHidden = ball.GetbEndOfGameHidden() != 0;
+    const bool fadeOut = ball.GetbFadeOut() != 0;
+    const bool frozen = ball.GetbFrozen() != 0;
+    const bool sleep = ball.GetRBState().bSleeping != 0;
+    const auto scale = ball.GetDrawScale();
+    const auto loc = ball.GetLocation();
+    if (world_.onBallExploded(ball)) {
+        cvarManager->log(
+            "[TAS] Ball exploded (" + eventName +
+            ") hidden=" + std::to_string(hidden) +
+            " hiddenSelf=" + std::to_string(hiddenSelf) +
+            " endHidden=" + std::to_string(endHidden) +
+            " fadeOut=" + std::to_string(fadeOut) +
+            " frozen=" + std::to_string(frozen) +
+            " sleep=" + std::to_string(sleep) +
+            " scale=" + std::to_string(scale) +
+            " loc=(" + std::to_string(loc.X) + "," +
+            std::to_string(loc.Y) + "," + std::to_string(loc.Z) + ")"
+        );
+    }
+}
+
+void BakkesTasPlugin::handleBallReset() {
+    std::lock_guard<std::recursive_mutex> lock(stateMutex_);
+    world_.onBallReset(*gameWrapper);
 }
 
 void BakkesTasPlugin::enqueue(std::function<void()> action) {

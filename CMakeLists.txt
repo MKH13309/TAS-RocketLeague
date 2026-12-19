@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(TAS VERSION 2.1.0 LANGUAGES CXX)
+project(TAS VERSION 2.2.0 LANGUAGES CXX)
 
 if(NOT MSVC)
     message(FATAL_ERROR "TAS requires MSVC")

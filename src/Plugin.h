@@ -63,6 +63,8 @@ private:
     void registerCommands();
     void handleInput(CarWrapper car, void* params, const std::string& eventName);
     void handleBallTouch(class BallWrapper ball, void* params);
+    void handleBallExploded(class BallWrapper ball, const std::string& eventName);
+    void handleBallReset();
     void enqueue(std::function<void()> action);
     void createTas(const std::string& name, int playerCount);
     void startTas();
@@ -72,6 +74,7 @@ private:
     void undoLastTake();
     void redoLastTake();
     void moveHistoryTo(int position);
+    void setMemoryLimitMb(std::size_t limitMb);
     void toggleSpeed();
     void saveTas();
     void loadTas(const std::filesystem::path& path);

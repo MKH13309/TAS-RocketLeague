@@ -9,6 +9,9 @@
 #include <vector>
 
 constexpr std::size_t maxTasPlayers = 8;
+constexpr std::size_t defaultHistoryLimitMb = 512;
+constexpr std::size_t minHistoryLimitMb = 1;
+constexpr std::size_t maxHistoryLimitMb = 65536;
 
 struct VectorState {
     float x{};
@@ -99,6 +102,7 @@ struct TasFrame {
     std::array<PlayerFrame, maxTasPlayers> players;
     RigidState ball;
     unsigned int ballTouchPlayers{};
+    bool ballHidden{};
 
     bool ballTouchedBy(std::size_t player) const {
         return player < maxTasPlayers &&
@@ -166,6 +170,7 @@ struct BallTrackLock {
 struct PluginSettings {
     bool checkUpdates{true};
     bool autoInstall{};
+    std::size_t historyLimitMb{defaultHistoryLimitMb};
     TriggerSettings triggers;
     PopupSettings popups;
 };

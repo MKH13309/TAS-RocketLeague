@@ -108,7 +108,16 @@ bool WorldState::restore(GameWrapper& game, const TasData& tas, const TasFrame* 
         setCollision(car, true);
         car.SetInput(botInputs_[i]);
     }
-    applyBall(currentBall, frame ? frame->ball : tas.ball, true);
+    const bool ballHidden = frame ? frame->ballHidden : false;
+    appliedBallHidden_ = ballHidden;
+    explodedBall_ = ballHidden ? currentBall.memory_address : 0;
+    applyBall(
+        currentBall,
+        frame ? frame->ball : tas.ball,
+        true,
+        ballHidden,
+        true
+    );
     return true;
 }
 
@@ -161,19 +170,47 @@ void WorldState::setSessionProtection(GameWrapper& game, bool active) {
             if (car && trackOf(car.memory_address)) setCollision(car, true);
         }
         roster_ = {};
+        auto currentBall = GameContext::ball(game, server);
+        if (currentBall && !isBallMarkedHidden(currentBall)) {
+            setBallActive(currentBall, true);
+        }
+        appliedBallHidden_ = false;
+        explodedBall_ = 0;
     }
-    auto currentBall = GameContext::ball(game, server);
-    if (currentBall) {
-        setBallActive(currentBall, true);
+}
+
+bool WorldState::onBallExploded(BallWrapper ball) {
+    if (!ball) {
+        return false;
     }
+    const bool newlyExploded = explodedBall_ != ball.memory_address;
+    if (newlyExploded) {
+        ballScaleZeroed_ = false;
+    }
+    explodedBall_ = ball.memory_address;
+    setBallHidden(ball);
+    return newlyExploded;
+}
+
+void WorldState::onBallReset(GameWrapper& game) {
+    if (ballScaleZeroed_) {
+        auto currentBall = GameContext::ball(game);
+        if (currentBall && !currentBall.GetbDeleteMe() && currentBall.GetDrawScale() <= 0.01f) {
+            setBallActive(currentBall, true);
+        }
+        ballScaleZeroed_ = false;
+    }
+    explodedBall_ = 0;
+    appliedBallHidden_ = false;
 }
 
 void WorldState::restoreReferenceBall(
     BallWrapper ball,
-    const RigidState& state
+    const RigidState& state,
+    bool hidden
 ) {
     if (ball) {
-        applyBall(ball, state, true);
+        applyBall(ball, state, true, hidden, false);
     }
 }
 
@@ -231,11 +268,30 @@ bool WorldState::captureFrame(
     }
 
     if (referenceBallLocked) {
-        applyBall(currentBall, reference->ball, true);
+        applyBall(
+            currentBall,
+            reference->ball,
+            true,
+            reference->ballHidden,
+            appliedBallHidden_ && !reference->ballHidden
+        );
+        appliedBallHidden_ = reference->ballHidden;
         frame.ball = reference->ball;
+        frame.ballHidden = reference->ballHidden;
     } else {
-        setBallActive(currentBall, true);
+        appliedBallHidden_ = false;
+        if (explodedBall_ != 0 && currentBall.memory_address != explodedBall_) {
+            explodedBall_ = 0;
+            ballScaleZeroed_ = false;
+        }
+        const bool hidden = isBallMarkedHidden(currentBall);
+        if (hidden) {
+            setBallHidden(currentBall);
+        } else {
+            setCollision(currentBall, true);
+        }
         frame.ball = captureRigid(currentBall);
+        frame.ballHidden = hidden;
     }
     return true;
 }
@@ -268,7 +324,26 @@ bool WorldState::applyFrame(
         frame.players[i].input.apply(botInputs_[i]);
         bot.SetInput(botInputs_[i]);
     }
-    applyBall(currentBall, frame.ball, false);
+    if (explodedBall_ != 0 && currentBall.memory_address != explodedBall_) {
+        explodedBall_ = 0;
+        ballScaleZeroed_ = false;
+    }
+    if (appliedBallHidden_ && !frame.ballHidden) {
+        explodedBall_ = 0;
+    }
+    const bool hidden = frame.ballHidden ||
+        (explodedBall_ != 0 && currentBall.memory_address == explodedBall_);
+    if (frame.ballHidden) {
+        explodedBall_ = currentBall.memory_address;
+    }
+    applyBall(
+        currentBall,
+        frame.ball,
+        false,
+        hidden,
+        appliedBallHidden_ && !hidden
+    );
+    appliedBallHidden_ = frame.ballHidden;
     return true;
 }
 
@@ -288,6 +363,19 @@ void WorldState::setCollision(RBActorWrapper actor, bool enabled) {
     actor.SetbCollideWorld(enabled);
 }
 
+bool WorldState::isBallHidden(BallWrapper ball) {
+    return ball.GetbHidden() != 0 ||
+        ball.GetbHiddenSelf() != 0 ||
+        ball.GetbEndOfGameHidden() != 0 ||
+        ball.GetbFadeOut() != 0 ||
+        ball.GetbDeleteMe() != 0;
+}
+
+bool WorldState::isBallMarkedHidden(BallWrapper ball) const {
+    return isBallHidden(ball) ||
+        (explodedBall_ != 0 && ball.memory_address == explodedBall_);
+}
+
 void WorldState::setBallActive(BallWrapper ball, bool collisionsEnabled) {
     ball.SetbEndOfGameHidden(false);
     ball.SetbFadeIn(false);
@@ -295,7 +383,26 @@ void WorldState::setBallActive(BallWrapper ball, bool collisionsEnabled) {
     ball.SetbItemFreeze(false);
     ball.SetbHiddenSelf(false);
     ball.SetHidden2(false);
+    if (ballScaleZeroed_) {
+        ball.SetDrawScale(savedBallDrawScale_);
+        ballScaleZeroed_ = false;
+    }
     setCollision(ball, collisionsEnabled);
+}
+
+void WorldState::setBallHidden(BallWrapper ball) {
+    if (!ballScaleZeroed_) {
+        const auto scale = ball.GetDrawScale();
+        if (scale > 0.01f) {
+            savedBallDrawScale_ = scale;
+        }
+        ballScaleZeroed_ = true;
+    }
+    ball.SetbEndOfGameHidden(true);
+    ball.SetbHiddenSelf(true);
+    ball.SetHidden2(true);
+    ball.SetDrawScale(0.0f);
+    setCollision(ball, false);
 }
 
 RigidState WorldState::captureRigid(RBActorWrapper actor) {
@@ -327,10 +434,23 @@ void WorldState::applyRigid(RBActorWrapper actor, const RigidState& value) {
 void WorldState::applyBall(
     BallWrapper ball,
     const RigidState& state,
-    bool collisionsEnabled
+    bool collisionsEnabled,
+    bool hidden,
+    bool forceVisibility
 ) {
+    if (ball.GetbDeleteMe()) {
+        return;
+    }
     const auto location = toVector(state.location);
-    setBallActive(ball, collisionsEnabled);
+    if (hidden) {
+        setBallHidden(ball);
+        return;
+    }
+    if (forceVisibility) {
+        setBallActive(ball, collisionsEnabled);
+    } else if (!isBallHidden(ball)) {
+        setCollision(ball, collisionsEnabled);
+    }
     ball.SetOldLocation(location);
     applyRigid(ball, state);
     ball.SetOldLocation(location);

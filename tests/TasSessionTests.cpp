@@ -291,12 +291,80 @@ void testSettings() {
     auto json = JsonCodec::encodeSettings({});
     json.erase("check_updates");
     json.erase("auto_install");
+    json.erase("history_limit_mb");
     const auto legacy = JsonCodec::decodeSettings(json);
     require(legacy.checkUpdates && !legacy.autoInstall, "Old settings opted in to installs");
+    require(legacy.historyLimitMb == defaultHistoryLimitMb, "Default history limit mismatch");
     json["auto_install"] = true;
-    require(JsonCodec::decodeSettings(json).autoInstall, "Opt-in lost");
+    json["history_limit_mb"] = 1024;
+    const auto updated = JsonCodec::decodeSettings(json);
+    require(updated.autoInstall, "Opt-in lost");
+    require(updated.historyLimitMb == 1024, "History limit did not round-trip");
+    json["history_limit_mb"] = 0;
+    require(JsonCodec::decodeSettings(json).historyLimitMb == minHistoryLimitMb, "History min clamp failed");
+    json["history_limit_mb"] = maxHistoryLimitMb + 1;
+    require(JsonCodec::decodeSettings(json).historyLimitMb == maxHistoryLimitMb, "History max clamp failed");
     json["check_updates"] = false;
     require(!JsonCodec::decodeSettings(json).autoInstall, "Updates should be disabled");
+}
+
+void testHistoryMemoryLimit() {
+    constexpr std::size_t oneMb = 1024ULL * 1024ULL;
+    const std::size_t framesPerTake = (800ULL * 1024ULL) / sizeof(TasFrame) + 1;
+    TasSession session;
+    require(session.historyLimitMb() == defaultHistoryLimitMb, "Initial limit should be 512 MB");
+    require(session.setHistoryLimitMb(0) == 0 && session.historyLimitMb() == minHistoryLimitMb,
+            "Minimum limit clamp failed");
+    require(session.setHistoryLimitMb(maxHistoryLimitMb + 10) == 0 &&
+            session.historyLimitMb() == maxHistoryLimitMb,
+            "Maximum limit clamp failed");
+
+    session.setHistoryLimitMb(16);
+    TasData tas;
+    session.setTas(std::move(tas), true);
+    ControllerInput trigger{};
+    trigger.Jump = 1;
+    const auto commitTakeWithMarker = [&](float marker, bool initial) {
+        require(session.start(0), "Take should start");
+        if (!initial) {
+            require(session.advance(trigger, {}).beganRecording, "Take should begin recording");
+        }
+        const auto sample = frame(marker);
+        for (std::size_t i = 0; i < framesPerTake; ++i) {
+            session.appendRecordedFrame(sample);
+        }
+        session.stop();
+        require(session.commitTake(0), "Take should commit");
+    };
+
+    commitTakeWithMarker(1.0f, true);
+    commitTakeWithMarker(2.0f, false);
+    commitTakeWithMarker(3.0f, false);
+    commitTakeWithMarker(4.0f, false);
+    require(session.historyLength() == 4, "Expected four revisions");
+    require(session.historyMemoryBytes() > 2 * oneMb, "Expected over 2 MB of history");
+    require(session.setHistoryLimitMb(1) == 3, "Expected three oldest undo revisions trimmed");
+    require(session.historyPosition() == 1, "One undo revision should remain");
+    require(session.historyMemoryBytes() <= oneMb, "History should fit inside 1 MB");
+    require(session.undoLastTake(), "Remaining undo revision should work");
+    require(session.loaded()->frames[0].players[0].car.rigidBody.location.x == 3.0f,
+            "Most recent undo revision should be preserved");
+
+    session.setHistoryLimitMb(16);
+    session.setTas(TasData{}, true);
+    commitTakeWithMarker(1.0f, true);
+    commitTakeWithMarker(2.0f, false);
+    commitTakeWithMarker(3.0f, false);
+    commitTakeWithMarker(4.0f, false);
+    require(session.undoLastTake() && session.undoLastTake(), "Expected two undos");
+    require(session.historyPosition() == 2 && session.historyLength() == 4,
+            "Expected two undo and two redo entries");
+    require(session.setHistoryLimitMb(1) == 3, "Expected oldest undo and both redos trimmed");
+    require(session.historyPosition() == 1 && session.historyLength() == 1,
+            "Only the last undo entry should remain");
+    require(session.historyMemoryBytes() <= oneMb, "Trimmed redo history should fit inside 1 MB");
+    require(session.loaded()->frames[0].players[0].car.rigidBody.location.x == 2.0f,
+            "Current revision should remain intact");
 }
 
 void testBallTrackLock() {
@@ -334,8 +402,10 @@ void testJson() {
     source.startCars[1].rigidBody.location.x = 25.0f;
     source.frames.push_back(frame(4.0f, 7.0f));
     source.frames[0].markBallTouch(1);
+    source.frames[0].ballHidden = true;
 
     const auto encoded = JsonCodec::encodeTas(source);
+    require(encoded["frames"][0].value("ball_hidden", false), "Ball hidden flag not encoded");
     const auto decoded = JsonCodec::decodeTas(encoded);
     require(decoded.schemaVersion == 4, "Schema 4 was not used");
     require(decoded.playerCount == 2, "Player count was not preserved");
@@ -343,6 +413,7 @@ void testJson() {
     require(decoded.startCars[1].rigidBody.location.x == 25.0f, "Player 2 start missing");
     require(decoded.frames[0].players[1].input.throttle == 7.0f, "Player 2 frame missing");
     require(decoded.frames[0].ballTouchedBy(1), "Touch ownership was not preserved");
+    require(decoded.frames[0].ballHidden, "Ball hidden state was not preserved");
 
     auto legacy = encoded;
     legacy["schema_version"] = 2;
@@ -355,11 +426,13 @@ void testJson() {
         legacyFrame["car"] = legacyFrame["players"][0]["car"];
         legacyFrame.erase("players");
         legacyFrame.erase("ball_touch_players");
+        legacyFrame.erase("ball_hidden");
     }
     const auto migrated = JsonCodec::decodeTas(legacy);
     require(migrated.playerCount == 1, "Schema 2 should migrate as single-player");
     require(migrated.schemaVersion == 4, "Schema 2 should migrate to schema 4");
     require(migrated.frames[0].ballTouchedBy(0), "Legacy touch was not inferred");
+    require(!migrated.frames[0].ballHidden, "Legacy ball should default to visible");
 }
 }
 
@@ -372,6 +445,7 @@ int main() {
         testFileSave();
         testFileGroups();
         testSettings();
+        testHistoryMemoryLimit();
         testBallTrackLock();
         testJson();
         std::cout << "TAS core tests passed\n";

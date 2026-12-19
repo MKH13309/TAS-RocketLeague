@@ -13,11 +13,14 @@ public:
                  std::size_t activePlayer, std::string& error);
     static bool validate(GameWrapper& game, const TasData& tas, std::string& error);
     void setSessionProtection(GameWrapper& game, bool active);
+    bool onBallExploded(class BallWrapper ball);
+    void onBallReset(GameWrapper& game);
     std::optional<std::size_t> trackOf(std::uintptr_t id) const { return roster_.find(id); }
     void overrideBotInput(std::uintptr_t id, ControllerInput& input) const;
-    static void restoreReferenceBall(
+    void restoreReferenceBall(
         class BallWrapper ball,
-        const RigidState& state
+        const RigidState& state,
+        bool hidden
     );
     bool captureFrame(
         GameWrapper& game,
@@ -42,18 +45,27 @@ public:
 private:
     TrackRoster roster_;
     std::array<ControllerInput, maxTasPlayers> botInputs_{};
+    bool appliedBallHidden_{};
+    std::uintptr_t explodedBall_{};
+    float savedBallDrawScale_{1.0f};
+    bool ballScaleZeroed_{};
     static TrackRoster collect(GameWrapper& game, class CarWrapper local, int count);
     static bool bind(GameWrapper& game, class CarWrapper local, const TasData& tas,
                      std::size_t active, TrackRoster& roster, std::string& error);
     static void keepSessionAlive(GameWrapper& game);
     static void setCollision(class RBActorWrapper actor, bool enabled);
-    static void setBallActive(class BallWrapper ball, bool collisionsEnabled);
+    static bool isBallHidden(class BallWrapper ball);
+    bool isBallMarkedHidden(class BallWrapper ball) const;
+    void setBallActive(class BallWrapper ball, bool collisionsEnabled);
+    void setBallHidden(class BallWrapper ball);
     static RigidState captureRigid(class RBActorWrapper actor);
     static void applyRigid(class RBActorWrapper actor, const RigidState& state);
-    static void applyBall(
+    void applyBall(
         class BallWrapper ball,
         const RigidState& state,
-        bool collisionsEnabled
+        bool collisionsEnabled,
+        bool hidden,
+        bool forceVisibility
     );
     static CarState captureCar(class CarWrapper car);
     static void applyCar(class CarWrapper car, const CarState& state);

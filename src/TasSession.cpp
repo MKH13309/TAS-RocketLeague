@@ -128,6 +128,12 @@ void TasSession::discardTake() {
     branchFrame_ = 0;
 }
 
+std::size_t TasSession::setHistoryLimitMb(std::size_t limitMb) {
+    const auto clamped = std::clamp(limitMb, minHistoryLimitMb, maxHistoryLimitMb);
+    historyLimitBytes_ = clamped * bytesPerMb_;
+    return trimHistory();
+}
+
 void TasSession::markDirty() {
     dirty_ = true;
 }
@@ -199,6 +205,10 @@ std::size_t TasSession::historyMemoryBytes() const {
     return bytes(undoStack_) + bytes(redoStack_);
 }
 
+std::size_t TasSession::historyLimitMb() const {
+    return historyLimitBytes_ / bytesPerMb_;
+}
+
 void TasSession::beginRecording() {
     branchFrame_ = cursor_;
     take_.clear();
@@ -249,8 +259,18 @@ void TasSession::exchangeFrames(HistoryEntry& entry) {
     std::swap(tas_->recordedPlayers, entry.alternateRecordedPlayers);
 }
 
-void TasSession::trimHistory() {
-    while (undoStack_.size() > 1 && historyMemoryBytes() > historyLimitBytes_) {
+std::size_t TasSession::trimHistory() {
+    std::size_t total = historyMemoryBytes();
+    std::size_t trimmed = 0;
+    while (undoStack_.size() > 1 && total > historyLimitBytes_) {
+        total -= undoStack_.front().alternateFrames.capacity() * sizeof(TasFrame);
         undoStack_.pop_front();
+        ++trimmed;
     }
+    while (!redoStack_.empty() && total > historyLimitBytes_) {
+        total -= redoStack_.front().alternateFrames.capacity() * sizeof(TasFrame);
+        redoStack_.pop_front();
+        ++trimmed;
+    }
+    return trimmed;
 }

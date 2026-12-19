@@ -13,7 +13,7 @@ A BakkesMod plugin for making tool assisted shots (TAS) in Rocket League. It rec
 - Branching: jump back to an earlier frame, take over, and record a new path
 - Start frame slider to resume from any point
 - Undo / redo system (Ctrl+Z / Ctrl+Y) with a take history slider
-- Take history stores changed ranges and trims older revisions around 64 MB
+- Take history stores changed ranges and trims older revisions around 512 MB by default
 - Separate speeds for replaying and recording (you can slow down the game when recording hard inputs)
 - Saves everything as JSON files
 - Records map and hitbox details and checks your steering and aerial sensitivities
@@ -69,6 +69,7 @@ You can also use these in the BakkesMod console (F6):
 - `tas_update` - update the current run
 - `tas_stopandupdate` - stop and save the take
 - `tas_changespeed` - change speed
+- `tas_memory [mb]` - view or set the history memory limit in MB (default 512)
 - `tas_player 1` through `tas_player 8` - select an available track while stopped
 
 ### Keybinds
