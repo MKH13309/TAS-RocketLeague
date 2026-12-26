@@ -59,6 +59,8 @@ private:
     std::size_t activePlayer_{};
     int newTasPlayerCount_{1};
     int startFrame_{};
+    int timelineSpan_{};
+    int timelineFirst_{};
     int historyTarget_{};
     int draftLimit_{};
     bool editingLimit_{};
@@ -103,6 +105,7 @@ private:
     void requestConfirmation(PendingAction action, std::filesystem::path file = {});
 
     void renderControls();
+    void renderTimeline();
     void renderTracks(const TasData& tas, bool selectable);
     void renderLoadedTas();
     void renderFiles();

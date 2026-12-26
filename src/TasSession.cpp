@@ -189,6 +189,44 @@ std::size_t TasSession::pendingFrames() const {
     return take_.size();
 }
 
+std::size_t TasSession::timelineLength() const {
+    if (!tas_) return 0;
+    if (take_.empty()) return tas_->frames.size();
+    const auto end = branchFrame_ + take_.size();
+    return tas_->playerCount == 1 ? end : std::max(end, tas_->frames.size());
+}
+
+// Show a pending take exactly as it would appear after Stop & Update.
+FrameActivity TasSession::timelineActivity(std::size_t first, std::size_t end) const {
+    if (!tas_ || first >= end) return {};
+    if (take_.empty()) return tas_->frames.activity(first, end);
+    auto result = tas_->frames.activity(first, std::min(end, branchFrame_));
+    if (end > branchFrame_) {
+        result.include(take_.activity(std::max(first, branchFrame_) - branchFrame_, end - branchFrame_));
+        if (tas_->playerCount > 1)
+            result.include(tas_->frames.activity(std::max(first, branchFrame_ + take_.size()), end));
+    }
+    return result;
+}
+
+std::optional<std::size_t> TasSession::firstActivity(std::size_t player, Signal signal) const {
+    if (!tas_ || player >= static_cast<std::size_t>(tas_->playerCount)) return std::nullopt;
+    const auto contains = [&](std::size_t first, std::size_t end) {
+        const auto activity = timelineActivity(first, end);
+        const auto mask = signal == Signal::motion ? activity.motion : activity.input;
+        return (mask & (1U << player)) != 0;
+    };
+    std::size_t first = 0;
+    auto end = timelineLength();
+    if (!contains(first, end)) return std::nullopt;
+    while (end - first > 1) {
+        const auto mid = first + (end - first) / 2;
+        if (contains(first, mid)) end = mid;
+        else first = mid;
+    }
+    return first;
+}
+
 std::size_t TasSession::historyPosition() const {
     return undoStack_.size();
 }

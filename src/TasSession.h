@@ -41,6 +41,10 @@ public:
     std::size_t cursor() const;
     std::size_t branchFrame() const;
     std::size_t pendingFrames() const;
+    std::size_t timelineLength() const;
+    FrameActivity timelineActivity(std::size_t first, std::size_t end) const;
+    enum class Signal { motion, input };
+    std::optional<std::size_t> firstActivity(std::size_t player, Signal signal) const;
     std::size_t historyPosition() const;
     std::size_t historyLength() const;
     std::size_t historyDiskBytes() const;

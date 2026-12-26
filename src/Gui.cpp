@@ -39,6 +39,10 @@ void BakkesTasPlugin::RenderSettings() {
             renderControls();
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("Timeline")) {
+            renderTimeline();
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Loaded TAS")) {
             renderLoadedTas();
             ImGui::EndTabItem();

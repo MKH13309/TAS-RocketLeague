@@ -453,6 +453,68 @@ void testHistoryDiskLimit() {
             "Current revision should remain intact");
 }
 
+void testTimeline() {
+    using Signal = TasSession::Signal;
+    TasSession session;
+    require(!session.firstActivity(0, Signal::input) && !session.timelineLength(), "Empty timeline");
+    TasData tas;
+    tas.playerCount = 8;
+    tas.recordedPlayers = 1U;
+    for (int i = 0; i < 250; ++i) {
+        TasFrame sample;
+        sample.players[1].input.steer = .02f;
+        sample.players[1].car.rigidBody.velocity.x = 2;
+        if (i == 0) sample.players[0].input.throttle = 1;
+        if (i == 73) sample.players[0].car.rigidBody.velocity.y = 100;
+        if (i == 75) sample.markBallTouch(0);
+        if (i == 249) sample.players[0].input.jump = true;
+        tas.frames.push_back(sample);
+    }
+    session.setTas(std::move(tas), false);
+    require(session.firstActivity(0, Signal::input) == 0 &&
+            session.firstActivity(0, Signal::motion) == 73, "Wrong first activity");
+    require(!session.firstActivity(1, Signal::input) && !session.firstActivity(1, Signal::motion),
+            "Idle noise became activity");
+    require(!session.timelineActivity(0,75).touch && session.timelineActivity(75,76).touch == 1,
+            "Touch leaked across boundary");
+    ControllerInput trigger{};
+    trigger.Jump = 1;
+    require(session.start(73) && session.advance(trigger, {}).beganRecording, "Timeline punch in");
+    for (int i = 0; i < 4; ++i) {
+        TasFrame sample;
+        if (i == 1) sample.players[7].input.holdingBoost = true;
+        if (i == 2) sample.players[7].car.rigidBody.angularVelocity.z = 1;
+        if (i == 3) sample.markBallTouch(7);
+        session.appendRecordedFrame(sample);
+    }
+    const auto checkEdit = [&] {
+        const auto all = session.timelineActivity(0, 250);
+        require(session.timelineLength() == 250 && all.motion == 128 && all.touch == 128 &&
+                all.input == 129, "Timeline overlay kept replaced activity");
+        require(session.firstActivity(7, Signal::input) == 74 &&
+                session.firstActivity(7, Signal::motion) == 75, "Lost P8 activity");
+        require(session.timelineActivity(249,250).input == 1, "Missing shared tail");
+    };
+    checkEdit();
+    session.stop();
+    require(session.commitTake(7), "Timeline commit");
+    checkEdit();
+    require(session.undoLastTake() && session.timelineActivity(0,250).touch == 1 &&
+            !session.firstActivity(7, Signal::input), "Undo timeline");
+    require(session.redoLastTake(), "Redo timeline");
+    checkEdit();
+    auto solo = *session.loaded();
+    solo.playerCount = 1;
+    session.setTas(std::move(solo), false);
+    require(session.start(10) && session.advance(trigger, {}).beganRecording, "Solo edit");
+    session.appendRecordedFrame({});
+    require(session.timelineLength() == 11 && !session.timelineActivity(11,250).input,
+            "Solo overlay retained old tail");
+    session.stop();
+    session.discardTake();
+    require(session.timelineLength() == 250, "Discard did not restore timeline");
+}
+
 void testDiskWindows() {
     constexpr std::size_t mb = 1024 * 1024;
     constexpr auto perBlock = 65536 / sizeof(TasFrame);
@@ -582,6 +644,7 @@ int main() {
         testShotLibrary();
         testSettings();
         testHistoryDiskLimit();
+        testTimeline();
         testDiskWindows();
         testBallTrackLock();
         testJson();

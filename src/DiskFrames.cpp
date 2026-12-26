@@ -15,6 +15,29 @@ constexpr std::size_t fileBytes = blockBytes * blocksPerFile;
 constexpr std::size_t framesPerBlock = blockBytes / sizeof(TasFrame);
 static_assert(std::is_trivially_copyable_v<TasFrame> && framesPerBlock > 0);
 
+float squared(const VectorState& v) {
+    return v.x * v.x + v.y * v.y + v.z * v.z;
+}
+
+FrameActivity classify(const TasFrame& frame) {
+    FrameActivity result;
+    result.touch = static_cast<unsigned char>(frame.ballTouchPlayers);
+    for (std::size_t i = 0; i < maxTasPlayers; ++i) {
+        const auto bit = static_cast<unsigned char>(1U << i);
+        const auto& body = frame.players[i].car.rigidBody;
+        // Ignore small suspension and stick jitter while parked.
+        if (squared(body.velocity) > 25.f || squared(body.angularVelocity) > 0.0025f)
+            result.motion |= bit;
+        const auto& in = frame.players[i].input;
+        if (in.jump || in.jumped || in.handbrake || in.activateBoost || in.holdingBoost ||
+            std::abs(in.throttle) > .05f || std::abs(in.steer) > .05f ||
+            std::abs(in.pitch) > .05f || std::abs(in.yaw) > .05f || std::abs(in.roll) > .05f ||
+            std::abs(in.dodgeForward) > .05f || std::abs(in.dodgeStrafe) > .05f)
+            result.input |= bit;
+    }
+    return result;
+}
+
 struct Chunk {
     HANDLE mapping{};
     std::bitset<blocksPerFile> used;
@@ -82,6 +105,9 @@ struct Window {
 }
 
 struct FrameBlock {
+    std::array<FrameActivity, framesPerBlock> signals{};
+    FrameActivity summary;
+    std::size_t written{};
     std::shared_ptr<Chunk> chunk;
     std::size_t slot{};
     std::weak_ptr<FramePool> pool;
@@ -138,11 +164,15 @@ void DiskFrames::push_back(const TasFrame& frame) {
     const auto length = size();
     const auto previous = ranges_.size() < 2 ? 0 : ranges_[ranges_.size()-2].end;
     auto offset = empty() ? 0 : ranges_.back().offset + length - previous;
-    const bool fresh = empty() || offset == framesPerBlock || ranges_.back().block.use_count() != 1;
+    const bool fresh = empty() || offset == framesPerBlock || ranges_.back().block.use_count() != 1 ||
+                       offset != ranges_.back().block->written;
     if (fresh) offset = 0;
     auto block = fresh ? pool_->allocate() : ranges_.back().block;
     auto* dst = pool_->writer.get(block->chunk, block->slot) + offset * sizeof(frame);
     if (!copyFrame(dst, &frame)) throw StorageError("TAS disk write failed");
+    block->signals[offset] = classify(frame);
+    block->summary.include(block->signals[offset]);
+    ++block->written;
     if (fresh) ranges_.push_back({std::move(block), 0, length + 1});
     else ++ranges_.back().end;
 }
@@ -156,6 +186,25 @@ TasFrame DiskFrames::operator[](std::size_t index) const {
     TasFrame frame;
     if (!copyFrame(&frame, src)) throw StorageError("TAS disk read failed");
     return frame;
+}
+
+FrameActivity DiskFrames::activity(std::size_t first, std::size_t end) const {
+    FrameActivity result;
+    end = std::min(end, size());
+    if (first >= end) return result;
+    auto it = std::upper_bound(ranges_.begin(), ranges_.end(), first,
+        [](auto i, const Range& r) { return i < r.end; });
+    while (first < end) {
+        const auto base = it == ranges_.begin() ? 0 : (it - 1)->end;
+        const auto offset = it->offset + first - base;
+        const auto next = std::min(it->end, end);
+        // Only full blocks can use the summary. Punch-ins can split a block.
+        if (next - first == framesPerBlock) result.include(it->block->summary);
+        else for (auto i = first; i < next; ++i) result.include(it->block->signals[offset + (i - first)]);
+        first = next;
+        ++it;
+    }
+    return result;
 }
 
 void DiskFrames::appendRange(const DiskFrames& source, std::size_t start, std::size_t end) {

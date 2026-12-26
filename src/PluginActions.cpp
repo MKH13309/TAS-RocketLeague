@@ -45,6 +45,7 @@ void BakkesTasPlugin::createTas(const std::string& name, int playerCount) {
     pendingBallTouchPlayers_ = 0;
     activePlayer_ = 0;
     startFrame_ = 0;
+    timelineFirst_ = timelineSpan_ = 0;
     historyTarget_ = 0;
     notify("New TAS captured with " + std::to_string(playerCount) + " car(s)");
 }
@@ -286,6 +287,7 @@ void BakkesTasPlugin::loadTas(const std::filesystem::path& path) {
     pendingBallTouchPlayers_ = 0;
     activePlayer_ = 0;
     startFrame_ = 0;
+    timelineFirst_ = timelineSpan_ = 0;
     historyTarget_ = 0;
     alternateSpeed_ = false;
     notify("Loaded " + store_.relativeName(path));

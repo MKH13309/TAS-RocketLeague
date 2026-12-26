@@ -2,7 +2,9 @@
 
 A BakkesMod plugin for making tool assisted shots (TAS) in Rocket League. It records the car, ball, and inputs every frame so you can edit and replay runs without messing up the physics.
 
-**New in v2.3.2**
+**New in v2.3.3**
+
+Use the **Timeline** tab to see which cars moved, who touched the ball and which players still need a take. Click a row to pick a player and starting frame.
 
 Cut and paste shots between folders with **Ctrl+X** and **Ctrl+V**, and delete empty folders in **Files**.
 
@@ -44,6 +46,14 @@ Record solo in supported offline modes, or control up to eight cars on individua
 10. Use **Save TAS** in Controls or Loaded TAS to write the run to disk.
 
 Replays are saved in your BakkesMod folder under `data/TAS/`. If you had old files from BakkesTAS, it moves them over automatically.
+
+## Timeline
+
+![Eight-player Timeline example showing movement, inputs and ball touches with P3 selected at frame 445](timeline-preview.png)
+
+Open **Timeline** to see a row for each car. Blue bars show movement or rotation. The selected car uses teal. Light underlines show controller input and amber ticks mark ball touches. Hover for exact frame details. **Moving** means the car is moving at the cursor, **Moved** means it moved earlier, and **Still** means it has not moved yet. **No take** means the player has no committed recording, even if a collision moved the car.
+
+Click a player label to select the car. Click or drag across a row to set the same start frame used in Controls. Drag the full-width start frame slider or zoom to 600, 120 or 30 frames. Start the selected player from **Controls**. During playback or recording the cursor follows the live frame. Use **Stop & Update** to commit a take.
 
 ## Finding a saved run
 

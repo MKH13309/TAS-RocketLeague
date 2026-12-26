@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(TAS VERSION 2.3.2 LANGUAGES CXX)
+project(TAS VERSION 2.3.3 LANGUAGES CXX)
 
 if(NOT MSVC)
     message(FATAL_ERROR "TAS requires MSVC")
@@ -32,6 +32,7 @@ add_library(TAS SHARED
     src/WorldState.cpp
     src/Gui.cpp
     src/GuiControls.cpp
+    src/GuiTimeline.cpp
     src/GuiFiles.cpp
     src/GuiSettings.cpp
     vendor/imgui/imgui.cpp
