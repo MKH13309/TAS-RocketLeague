@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
-#include <vector>
+#include "DiskFrames.h"
 
 constexpr std::size_t maxTasPlayers = 8;
 constexpr std::size_t defaultHistoryLimitMb = 512;
@@ -185,7 +185,7 @@ struct TasData {
     unsigned int recordedPlayers{};
     std::array<CarState, maxTasPlayers> startCars;
     RigidState ball;
-    std::vector<TasFrame> frames;
+    DiskFrames frames;
 };
 
 enum class RunMode {

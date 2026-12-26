@@ -141,22 +141,20 @@ TasFrame decodeFrameV2(const json& value) {
     return frame;
 }
 
-void inferLegacyBallTouches(TasData& tas) {
+void inferLegacyBallTouches(const TasData& tas, TasFrame& frame) {
     constexpr float touchDistanceSquared = 230.0f * 230.0f;
-    for (auto& frame : tas.frames) {
-        for (int player = 0; player < tas.playerCount; ++player) {
-            const auto playerIndex = static_cast<std::size_t>(player);
-            if ((tas.recordedPlayers & (1U << playerIndex)) == 0) {
-                continue;
-            }
-            const auto& car = frame.players[playerIndex].car.rigidBody.location;
-            const auto& ball = frame.ball.location;
-            const auto dx = car.x - ball.x;
-            const auto dy = car.y - ball.y;
-            const auto dz = car.z - ball.z;
-            if (dx * dx + dy * dy + dz * dz <= touchDistanceSquared) {
-                frame.markBallTouch(playerIndex);
-            }
+    for (int player = 0; player < tas.playerCount; ++player) {
+        const auto playerIndex = static_cast<std::size_t>(player);
+        if ((tas.recordedPlayers & (1U << playerIndex)) == 0) {
+            continue;
+        }
+        const auto& car = frame.players[playerIndex].car.rigidBody.location;
+        const auto& ball = frame.ball.location;
+        const auto dx = car.x - ball.x;
+        const auto dy = car.y - ball.y;
+        const auto dz = car.z - ball.z;
+        if (dx * dx + dy * dy + dz * dz <= touchDistanceSquared) {
+            frame.markBallTouch(playerIndex);
         }
     }
 }
@@ -202,7 +200,7 @@ json JsonCodec::encodeTas(const TasData& tas) {
     const auto count = std::clamp(tas.playerCount, 1, static_cast<int>(maxTasPlayers));
     auto result = encodeHeader(tas, count);
     auto& frames = result["frames"] = json::array();
-    for (const auto& frame : tas.frames) frames.push_back(encodeFrame(frame, count));
+    for (std::size_t i = 0; i < tas.frames.size(); ++i) frames.push_back(encodeFrame(tas.frames[i], count));
     return result;
 }
 
@@ -213,7 +211,8 @@ void JsonCodec::writeTas(std::ostream& out, const TasData& tas) {
     header.pop_back(); // Continue the root object with the frames array.
     out << header << ",\"frames\":[";
     bool first = true;
-    for (const auto& frame : tas.frames) {
+    for (std::size_t i = 0; i < tas.frames.size(); ++i) {
+        const auto frame = tas.frames[i];
         if (!first) out << ',';
         out << '\n' << encodeFrame(frame, count);
         if (!out) return;
@@ -248,12 +247,12 @@ TasData JsonCodec::decodeTas(const json& value) {
         tas.playerCount = 1;
         tas.startCars[0] = decodeCar(value.at("start").at("car"));
         tas.ball = decodeRigid(value.at("start").at("ball"));
-        tas.frames.reserve(frames.size());
+        tas.recordedPlayers = frames.empty() ? 0U : 1U;
         for (const auto& frame : frames) {
-            tas.frames.push_back(decodeFrameV2(frame));
+            auto decoded = decodeFrameV2(frame);
+            inferLegacyBallTouches(tas, decoded);
+            tas.frames.push_back(decoded);
         }
-        tas.recordedPlayers = tas.frames.empty() ? 0U : 1U;
-        inferLegacyBallTouches(tas);
         return tas;
     }
 
@@ -270,17 +269,15 @@ TasData JsonCodec::decodeTas(const json& value) {
         tas.startCars[static_cast<std::size_t>(index)] = decodeCar(startPlayers.at(index));
     }
     tas.ball = decodeRigid(value.at("start").at("ball"));
-    tas.frames.reserve(frames.size());
-    for (const auto& frame : frames) {
-        tas.frames.push_back(decodeFrameV3(frame, tas.playerCount));
-    }
     tas.recordedPlayers = value.value(
         "recorded_players",
-        tas.frames.empty() ? 0U : 1U
+        frames.empty() ? 0U : 1U
     );
     tas.recordedPlayers &= (1U << tas.playerCount) - 1U;
-    if (schema < 4) {
-        inferLegacyBallTouches(tas);
+    for (const auto& frame : frames) {
+        auto decoded = decodeFrameV3(frame, tas.playerCount);
+        if (schema < 4) inferLegacyBallTouches(tas, decoded);
+        tas.frames.push_back(decoded);
     }
     return tas;
 }

@@ -1,4 +1,5 @@
 #include "Plugin.h"
+#include <algorithm>
 
 void BakkesTasPlugin::renderPluginSettings() {
     auto& trigger = settings_.triggers;
@@ -29,6 +30,14 @@ void BakkesTasPlugin::renderPluginSettings() {
     }
 
     ImGui::Spacing();
+    if (!editingLimit_) draftLimit_ = static_cast<int>(session_.historyLimitMb());
+    if (ImGui::InputInt("History disk limit (MB)", &draftLimit_, 128, 1024)) {
+        editingLimit_ = true;
+        draftLimit_ = std::clamp(draftLimit_,
+            static_cast<int>(minHistoryLimitMb), static_cast<int>(maxHistoryLimitMb));
+    }
+    ImGui::TextDisabled("Save Settings applies the limit and trims older revisions.");
+    ImGui::Spacing();
     const auto& update = updater_.status();
     ImGui::Text("TAS " TAS_VERSION " updates");
     ImGui::Separator();
@@ -48,6 +57,11 @@ void BakkesTasPlugin::renderPluginSettings() {
     }
     ImGui::Spacing();
     if (ImGui::Button("Save Settings")) {
+        editingLimit_ = false;
+        if (session_.historyLimitMb() != static_cast<std::size_t>(draftLimit_)) {
+            enqueue([this, limitMb = static_cast<std::size_t>(draftLimit_)] { setDiskLimitMb(limitMb); });
+            return;
+        }
         std::string error;
         if (store_.saveSettings(settings_, error)) {
             notify("Settings saved");

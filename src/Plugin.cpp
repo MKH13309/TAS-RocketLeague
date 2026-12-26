@@ -61,13 +61,15 @@ void BakkesTasPlugin::onLoad() {
     gameWrapper->HookEventWithCaller<CarWrapper>(
         "Function TAGame.Car_TA.SetVehicleInput",
         [this](CarWrapper car, void* params, std::string eventName) {
-            handleInput(car, params, eventName);
+            try { handleInput(car, params, eventName); }
+            catch (const StorageError& error) { storageFailure(error); }
         }
     );
     gameWrapper->HookEventWithCallerPost<BallWrapper>(
         "Function TAGame.Ball_TA.OnCarTouch",
         [this](BallWrapper ball, void* params, std::string) {
-            handleBallTouch(ball, params);
+            try { handleBallTouch(ball, params); }
+            catch (const StorageError& error) { storageFailure(error); }
         }
     );
     const auto onExplode = [this](BallWrapper ball, void*, std::string eventName) {
@@ -118,8 +120,9 @@ void BakkesTasPlugin::onLoad() {
 
 void BakkesTasPlugin::onUnload() {
     std::lock_guard<std::recursive_mutex> lock(stateMutex_);
+    // Release every mapped take on unload, even if the plugin object stays alive.
+    session_.clear();
     updater_.wait();
-    session_.stop();
     world_.setSessionProtection(*gameWrapper, false);
     world_.onBallReset(*gameWrapper);
     setGameSpeed(1.0f);
@@ -183,8 +186,8 @@ void BakkesTasPlugin::registerCommands() {
                 std::snprintf(
                     buffer,
                     sizeof(buffer),
-                    "History memory: %.2f MB / %zu MB",
-                    session_.historyMemoryBytes() / (1024.0 * 1024.0),
+                    "History disk: %.2f MB / %zu MB",
+                    session_.historyDiskBytes() / (1024.0 * 1024.0),
                     session_.historyLimitMb()
                 );
                 notify(buffer);
@@ -207,14 +210,14 @@ void BakkesTasPlugin::registerCommands() {
         if (ec != std::errc{} || ptr != end ||
             limitMb < minHistoryLimitMb || limitMb > maxHistoryLimitMb) {
             notify(
-                "Memory limit must be " + std::to_string(minHistoryLimitMb) + "-" +
+                "Disk limit must be " + std::to_string(minHistoryLimitMb) + "-" +
                 std::to_string(maxHistoryLimitMb) + " MB",
                 true
             );
             return;
         }
-        enqueue([this, limitMb] { setMemoryLimitMb(limitMb); });
-    }, "View or set history memory limit in MB: tas_memory [mb]", PERMISSION_ALL);
+        enqueue([this, limitMb] { setDiskLimitMb(limitMb); });
+    }, "View or set history disk limit in MB: tas_memory [mb]", PERMISSION_ALL);
     cvarManager->registerNotifier("tas_player", [this](std::vector<std::string> args) {
         if (args.size() < 2) {
             notify("Usage: tas_player 1-8", true);
@@ -324,9 +327,11 @@ void BakkesTasPlugin::handleInput(
         const auto recordIndex = session_.branchFrame() + session_.pendingFrames();
         const bool continuePastReference = !tas->frames.empty() &&
             recordIndex >= tas->frames.size();
+        TasFrame referenceFrame;
         const TasFrame* reference = nullptr;
         if (!tas->frames.empty() && !continuePastReference) {
-            reference = &tas->frames[recordIndex];
+            referenceFrame = tas->frames[recordIndex];
+            reference = &referenceFrame;
         }
         TasFrame frame;
         const bool frameCaptured = world_.captureFrame(
@@ -387,11 +392,8 @@ void BakkesTasPlugin::handleBallTouch(BallWrapper ball, void* params) {
         ballTrackLock_.reset(false);
         return;
     }
-    world_.restoreReferenceBall(
-        ball,
-        tas->frames[referenceIndex].ball,
-        tas->frames[referenceIndex].ballHidden
-    );
+    const auto reference = tas->frames[referenceIndex];
+    world_.restoreReferenceBall(ball, reference.ball, reference.ballHidden);
 }
 
 void BakkesTasPlugin::handleBallExploded(BallWrapper ball, const std::string& eventName) {
@@ -428,9 +430,25 @@ void BakkesTasPlugin::handleBallReset() {
     world_.onBallReset(*gameWrapper);
 }
 
+void BakkesTasPlugin::storageFailure(const StorageError& error) {
+    std::lock_guard<std::recursive_mutex> lock(stateMutex_);
+    if (session_.isRunning()) {
+        session_.stop();
+        world_.setSessionProtection(*gameWrapper, false);
+        ballTrackLock_.reset(false);
+        pendingBallTouchPlayers_ = 0;
+        alternateSpeed_ = false;
+        setGameSpeed(1.0f);
+        if (!session_.pendingFrames()) session_.discardTake();
+    }
+    notify(std::string(error.what()) + (session_.hasPendingTake()
+        ? ". Partial take retained. Update to keep it." : ""), true);
+}
+
 void BakkesTasPlugin::enqueue(std::function<void()> action) {
     gameWrapper->Execute([this, action = std::move(action)](GameWrapper*) mutable {
         std::lock_guard<std::recursive_mutex> lock(stateMutex_);
-        action();
+        try { action(); }
+        catch (const StorageError& error) { storageFailure(error); }
     });
 }

@@ -50,6 +50,8 @@ private:
     int newTasPlayerCount_{1};
     int startFrame_{};
     int historyTarget_{};
+    int draftLimit_{};
+    bool editingLimit_{};
     bool openNewDialog_{};
     bool openConfirmDialog_{};
     bool newTasAcknowledged_{};
@@ -61,6 +63,7 @@ private:
     bool redoChordDown_{};
 
     void registerCommands();
+    void storageFailure(const StorageError& error);
     void handleInput(CarWrapper car, void* params, const std::string& eventName);
     void handleBallTouch(class BallWrapper ball, void* params);
     void handleBallExploded(class BallWrapper ball, const std::string& eventName);
@@ -74,7 +77,7 @@ private:
     void undoLastTake();
     void redoLastTake();
     void moveHistoryTo(int position);
-    void setMemoryLimitMb(std::size_t limitMb);
+    void setDiskLimitMb(std::size_t limitMb);
     void toggleSpeed();
     void saveTas();
     void loadTas(const std::filesystem::path& path);

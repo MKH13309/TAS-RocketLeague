@@ -79,7 +79,7 @@ void testHistory() {
     requireFrames(session, 0, {1.0f, 2.0f});
     require(session.moveHistoryTo(2), "History jump should succeed");
     requireFrames(session, 0, {1.0f, 9.0f});
-    require(session.historyMemoryBytes() > 0, "History memory should be tracked");
+    require(session.historyDiskBytes() > 0, "History disk usage should be tracked");
 }
 
 void testTwoPlayerHistory() {
@@ -176,8 +176,11 @@ void testPunchIn() {
     TasData tas;
     tas.playerCount = 8;
     tas.recordedPlayers = 1;
-    tas.frames = {frame(1), frame(2), frame(3)};
-    tas.frames.back().markBallTouch(0);
+    tas.frames.push_back(frame(1));
+    tas.frames.push_back(frame(2));
+    auto last = frame(3);
+    last.markBallTouch(0);
+    tas.frames.push_back(last);
     std::ostringstream stream;
     JsonCodec::writeTas(stream, tas);
     require(nlohmann::json::parse(stream.str()) == JsonCodec::encodeTas(tas), "Multi-frame export");
@@ -196,7 +199,7 @@ void testPunchIn() {
     require(session.commitTake(7), "P8 commit failed");
     requireFrames(session, 0, {1, 2, 3});
     requireFrames(session, 7, {0, 8, 0});
-    require(session.loaded()->frames.back().ballTouchedBy(0), "Lost later touch");
+    require(session.loaded()->frames[2].ballTouchedBy(0), "Lost later touch");
     require(session.loaded()->recordedPlayers == 129, "P8 bit missing");
     require(session.undoLastTake(), "P8 undo failed");
     require(session.loaded()->recordedPlayers == 1, "P8 bit not reverted");
@@ -233,12 +236,32 @@ void testFileSave() {
     tas.playerCount = 8;
     const auto path = store.save(tas, error);
     require(!path.empty() && store.load(path, error).has_value(), "Empty TAS save failed");
-    tas.frames.resize(3);
-    tas.frames[2].players[7].input.jump = true;
+    tas.frames.push_back({});
+    tas.frames.push_back({});
+    TasFrame jumping;
+    jumping.players[7].input.jump = true;
+    tas.frames.push_back(jumping);
     require(store.save(tas, error) == path, "Replacing existing file failed");
     const auto loaded = store.load(path, error);
     require(loaded && loaded->frames.size() == 3 && loaded->frames[2].players[7].input.jump,
             "Streamed file did not round-trip");
+    TasSession session;
+    session.setTas(std::move(tas), false);
+    ControllerInput trigger{};
+    trigger.Jump = 1;
+    require(session.start() && session.advance(trigger, {}).beganRecording, "Edit saved shot");
+    session.appendRecordedFrame(frame(99));
+    session.stop();
+    require(session.commitTake() && session.canUndo(), "Commit unsaved edit");
+    require(session.start() && session.advance(trigger, {}).beganRecording, "Start pending take");
+    session.appendRecordedFrame(frame(100));
+    session.clear();
+    require(!session.loaded() && !session.isRunning() && !session.hasPendingTake() &&
+            !session.pendingFrames() && !session.historyLength(), "Unload retained session state");
+    const auto saved = store.load(path, error);
+    require(saved && saved->frames.size() == 3 && saved->frames[0].players[0].input.throttle == 0 &&
+            saved->frames[2].players[7].input.jump, "Unsaved edits changed saved shot");
+    tas = TasData{};
     tas.name = "SETTINGS";
     require(store.save(tas, error).empty(), "Settings path was not protected");
     fs::remove(path);
@@ -257,7 +280,8 @@ void testFileGroups() {
         tas.name = "Run" + std::to_string(i);
         require(!store.save(tas, error).empty(), "Could not save group fixture");
     }
-    tas.frames.resize(2);
+    tas.frames.push_back({});
+    tas.frames.push_back({});
     std::ofstream(root / "Old eight.json") << JsonCodec::encodeTas(tas).dump(2);
     std::ofstream(root / "Old solo.json") << R"({"frames":[{"car":{}}],"schema_version":2})";
     std::ofstream(root / "Empty solo.json") << R"({"frames":[],"schema_version":2})";
@@ -308,7 +332,7 @@ void testSettings() {
     require(!JsonCodec::decodeSettings(json).autoInstall, "Updates should be disabled");
 }
 
-void testHistoryMemoryLimit() {
+void testHistoryDiskLimit() {
     constexpr std::size_t oneMb = 1024ULL * 1024ULL;
     const std::size_t framesPerTake = (800ULL * 1024ULL) / sizeof(TasFrame) + 1;
     TasSession session;
@@ -342,10 +366,10 @@ void testHistoryMemoryLimit() {
     commitTakeWithMarker(3.0f, false);
     commitTakeWithMarker(4.0f, false);
     require(session.historyLength() == 4, "Expected four revisions");
-    require(session.historyMemoryBytes() > 2 * oneMb, "Expected over 2 MB of history");
+    require(session.historyDiskBytes() > 2 * oneMb, "Expected over 2 MB of history");
     require(session.setHistoryLimitMb(1) == 3, "Expected three oldest undo revisions trimmed");
     require(session.historyPosition() == 1, "One undo revision should remain");
-    require(session.historyMemoryBytes() <= oneMb, "History should fit inside 1 MB");
+    require(session.historyDiskBytes() <= oneMb, "History should fit inside 1 MB");
     require(session.undoLastTake(), "Remaining undo revision should work");
     require(session.loaded()->frames[0].players[0].car.rigidBody.location.x == 3.0f,
             "Most recent undo revision should be preserved");
@@ -362,9 +386,57 @@ void testHistoryMemoryLimit() {
     require(session.setHistoryLimitMb(1) == 3, "Expected oldest undo and both redos trimmed");
     require(session.historyPosition() == 1 && session.historyLength() == 1,
             "Only the last undo entry should remain");
-    require(session.historyMemoryBytes() <= oneMb, "Trimmed redo history should fit inside 1 MB");
+    require(session.historyDiskBytes() <= oneMb, "Trimmed redo history should fit inside 1 MB");
     require(session.loaded()->frames[0].players[0].car.rigidBody.location.x == 2.0f,
             "Current revision should remain intact");
+}
+
+void testDiskWindows() {
+    constexpr std::size_t mb = 1024 * 1024;
+    constexpr auto perBlock = 65536 / sizeof(TasFrame);
+    constexpr auto boundary = 64 * perBlock;
+    TasSession session;
+    TasData tas;
+    tas.playerCount = 8;
+    session.setTas(std::move(tas), true);
+    const auto& frames = session.loaded()->frames;
+    require(session.start(), "Disk take should start");
+    for (std::size_t i = 0; i < boundary * 2 + 5; ++i) {
+        session.appendRecordedFrame(frame(static_cast<float>(i)));
+    }
+    require(frames.reservedBytes() == 12 * mb, "Unexpected disk allocation");
+    session.stop();
+    require(session.commitTake(), "Long take should commit");
+    ControllerInput trigger{};
+    trigger.Jump = 1;
+    require(session.start(boundary - 2), "Seek to file boundary");
+    require(session.advance({}, {}).replayFrame->players[0].input.throttle == boundary - 2,
+        "Replay before boundary failed");
+    require(session.advance(trigger, {}).beganRecording, "Punch in at file boundary");
+    for (std::size_t i = 0; i < perBlock + 2; ++i) {
+        auto f = frames[boundary - 1 + i];
+        f.players[7].input.jump = true;
+        session.appendRecordedFrame(f);
+    }
+    session.stop();
+    require(session.commitTake(7), "Disk punch-in failed");
+    for (int pass = 0; pass < 3; ++pass) {
+        for (auto i = frames.size(); i-- > 0;) {
+            const auto f = frames[i];
+            require(f.players[0].input.throttle == static_cast<float>(i), "Disk seek mismatch");
+            require(f.players[7].input.jump == (pass != 1 && i >= boundary - 1 &&
+                i <= boundary + perBlock), "Disk edit mismatch");
+        }
+        if (pass == 0) require(session.undoLastTake(), "Disk undo failed");
+        if (pass == 1) require(session.redoLastTake(), "Disk redo failed");
+    }
+    require(session.start() && session.advance(trigger, {}).beganRecording, "Start discard");
+    for (std::size_t i = 0; i < boundary; ++i) session.appendRecordedFrame({});
+    require(frames.reservedBytes() == 16 * mb, "Missing pending allocation");
+    session.stop();
+    session.discardTake();
+    require(frames.reservedBytes() == 12 * mb, "Pending allocation retained");
+    session.clear();
 }
 
 void testBallTrackLock() {
@@ -400,9 +472,10 @@ void testJson() {
     source.expected.map = "Stadium_P";
     source.expected.hitbox = "Octane";
     source.startCars[1].rigidBody.location.x = 25.0f;
-    source.frames.push_back(frame(4.0f, 7.0f));
-    source.frames[0].markBallTouch(1);
-    source.frames[0].ballHidden = true;
+    auto sample = frame(4.0f, 7.0f);
+    sample.markBallTouch(1);
+    sample.ballHidden = true;
+    source.frames.push_back(sample);
 
     const auto encoded = JsonCodec::encodeTas(source);
     require(encoded["frames"][0].value("ball_hidden", false), "Ball hidden flag not encoded");
@@ -445,7 +518,8 @@ int main() {
         testFileSave();
         testFileGroups();
         testSettings();
-        testHistoryMemoryLimit();
+        testHistoryDiskLimit();
+        testDiskWindows();
         testBallTrackLock();
         testJson();
         std::cout << "TAS core tests passed\n";

@@ -82,7 +82,9 @@ void BakkesTasPlugin::startTas() {
         return;
     }
 
-    const auto* start = startFrame_ == 0 ? nullptr : &tas->frames[startFrame_];
+    TasFrame initial;
+    if (startFrame_ != 0) initial = tas->frames[startFrame_];
+    const auto* start = startFrame_ == 0 ? nullptr : &initial;
     if (!world_.restore(*gameWrapper, *tas, start, activePlayer_, error)) {
         notify(error, true);
         return;
@@ -209,12 +211,12 @@ void BakkesTasPlugin::moveHistoryTo(int position) {
     );
 }
 
-void BakkesTasPlugin::setMemoryLimitMb(std::size_t limitMb) {
+void BakkesTasPlugin::setDiskLimitMb(std::size_t limitMb) {
     const auto trimmed = session_.setHistoryLimitMb(limitMb);
     const auto applied = session_.historyLimitMb();
     settings_.historyLimitMb = applied;
     historyTarget_ = static_cast<int>(session_.historyPosition());
-    std::string message = "History memory limit set to " + std::to_string(applied) + " MB";
+    std::string message = "History disk limit set to " + std::to_string(applied) + " MB";
     if (trimmed > 0) {
         message += " (trimmed " + std::to_string(trimmed) +
             (trimmed == 1 ? " revision)" : " revisions)");

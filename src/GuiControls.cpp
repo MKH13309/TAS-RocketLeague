@@ -143,16 +143,19 @@ void BakkesTasPlugin::renderControls() {
         ImGui::SameLine();
         if (actionButton("Redo", session_.canRedo())) enqueue([this] { redoLastTake(); });
         const auto statusProbe =
-            "Revision 000 / 000, 000.00 MB RAM (" + std::to_string(limitMb) + " MB limit)";
+            "Revision 000 / 000, 000.00 MB disk (" + std::to_string(limitMb) + " MB limit)";
         sameLineIfFits(statusProbe.c_str());
     }
     ImGui::TextDisabled(
-        "Revision %zu / %zu, %.2f MB RAM (%zu MB limit)",
+        "Revision %zu / %zu, %.2f MB disk (%zu MB limit)",
         session_.historyPosition(),
         session_.historyLength(),
-        session_.historyMemoryBytes() / (1024.0 * 1024.0),
+        session_.historyDiskBytes() / (1024.0 * 1024.0),
         limitMb
     );
+
+    ImGui::TextDisabled("Temp files: %zu MB reserved (all takes)",
+        tas->frames.reservedBytes() / (1024 * 1024));
 
     ImGui::Spacing();
     if (ImGui::SliderFloat("Replay speed", &tas->replaySpeed, 0.05f, 1.0f, "%.2fx")) {

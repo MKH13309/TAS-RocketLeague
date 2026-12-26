@@ -2,7 +2,9 @@
 
 A BakkesMod plugin for making tool assisted shots (TAS) in Rocket League. It records the car, ball, and inputs every frame so you can edit and replay runs without messing up the physics.
 
-**Version 2.1 introduces TAS runs with up to eight players.** Record solo in supported offline modes, or control up to eight cars on individual tracks in an offline Exhibition.
+**New in v2.3** — Disk-backed take history reduces RAM use. Set the history limit in Settings. Unsaved takes clear automatically when you unload the plugin or exit the game.
+
+Record solo in supported offline modes, or control up to eight cars on individual tracks in an offline Exhibition.
 
 ![Controls preview with eight sample car tracks](controls-preview.png)
 
@@ -13,7 +15,7 @@ A BakkesMod plugin for making tool assisted shots (TAS) in Rocket League. It rec
 - Branching: jump back to an earlier frame, take over, and record a new path
 - Start frame slider to resume from any point
 - Undo / redo system (Ctrl+Z / Ctrl+Y) with a take history slider
-- Take history stores changed ranges and trims older revisions around 512 MB by default
+- Recording, replay and take history use memory-mapped temporary files on the Windows temp drive
 - Separate speeds for replaying and recording (you can slow down the game when recording hard inputs)
 - Saves everything as JSON files
 - Records map and hitbox details and checks your steering and aerial sensitivities
@@ -58,7 +60,7 @@ If a selected bot disappears, the run stops. Keep a partial recording with **Sto
 
 The plugin checks the latest stable [GitHub release](https://github.com/MKH13309/TAS-RocketLeague/releases/latest) in the background on load. Turn off checks in **Settings** for offline use. To install, use **Install update** or enable **Automatically install newer releases** and click **Save Settings**. Automatic installation is off by default.
 
-Updates require a newer numeric tag such as `2.2` or `v2.2.0` and a release asset named `TAS.dll` with a SHA-256 digest. The plugin verifies the download against GitHub's release metadata before replacing the DLL. Restart Rocket League to use the new version. To roll back, close the game and restore `TAS.dll.bak` as `TAS.dll`.
+Updates require a newer numeric tag such as `2.3` or `v2.3.0` and a release asset named `TAS.dll` with a SHA-256 digest. The plugin verifies the download against GitHub's release metadata before replacing the DLL. Restart Rocket League to use the new version. To roll back, close the game and restore `TAS.dll.bak` as `TAS.dll`.
 
 ## Console commands
 
@@ -69,7 +71,7 @@ You can also use these in the BakkesMod console (F6):
 - `tas_update` - update the current run
 - `tas_stopandupdate` - stop and save the take
 - `tas_changespeed` - change speed
-- `tas_memory [mb]` - view or set the history memory limit in MB (default 512)
+- `tas_memory [mb]` - view or set the undo/redo disk budget in MB (default 512, range 1–65536)
 - `tas_player 1` through `tas_player 8` - select an available track while stopped
 
 ### Keybinds
@@ -81,6 +83,14 @@ You can bind commands (like `tas_start` or `tas_stopandupdate`) to a keyboard ke
   bind XboxTypeS_DPad_Up "tas_start"
   bind T "tas_stopandupdate"
   ```
+
+## Temporary storage
+
+The active run, pending take and revisions share 4 MB temporary files. Two 64 KB windows handle reads and writes. Windows may cache file data in RAM. The plugin also keeps a small frame index in memory. Loading an existing JSON file still needs extra memory during parsing.
+
+Change **History disk limit** in Settings and click **Save Settings**. The limit counts undo/redo ranges in 64 KB blocks. Shared blocks may count more than once. Older revisions are trimmed first, keeping the latest undo even if it exceeds the budget. The active run and pending take are separate from this budget. Controls shows the total file space reserved, including reusable blocks.
+
+Recording stops if another file would leave less than 256 MB free. Use Update to keep a partial take. Only **Save TAS** writes a permanent shot to BakkesMod's `data/TAS/` folder. **Stop & Update** keeps the take in the current session only. Unloading the plugin or exiting Rocket League deletes temporary `%TEMP%/TAS-*.bin` files, including pending takes and undo/redo history. Unsaved changes to an existing shot are lost and the last saved JSON remains intact.
 
 ## Notes & Compatibility
 
@@ -110,4 +120,4 @@ Then load it in the console with `plugin load TAS`.
 
 ---
 
-This project was made in collaboration with Qwen3.8 27B and Qwen4 35B A3B, running locally.
+This project was made in collaboration with Qwen3.8 27B, Qwen4 35B A3B and Muse Glimmer 1.5 30B, running locally.

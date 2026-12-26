@@ -18,6 +18,8 @@ void TasSession::setTas(TasData tas, bool dirty) {
 void TasSession::clear() {
     stop();
     tas_.reset();
+    cursor_ = branchFrame_ = 0;
+    replayFrame_ = {};
     take_.clear();
     undoStack_.clear();
     redoStack_.clear();
@@ -33,7 +35,7 @@ bool TasSession::start(std::size_t startFrame) {
         ? 0
         : std::min(startFrame, tas_->frames.size() - 1);
     branchFrame_ = cursor_;
-    take_.clear();
+    take_ = tas_->frames.newTake();
     mode_ = tas_->frames.empty() ? RunMode::recording : RunMode::replaying;
     recordingStarted_ = mode_ == RunMode::recording;
     return true;
@@ -60,8 +62,9 @@ TasSession::TickDecision TasSession::advance(
         return {nullptr, true, true};
     }
 
-    const auto* frame = &tas_->frames[cursor_++];
-    return {frame, false, false};
+    replayFrame_ = tas_->frames[cursor_];
+    ++cursor_;
+    return {&replayFrame_, false, false};
 }
 
 void TasSession::appendRecordedFrame(TasFrame frame) {
@@ -88,7 +91,7 @@ bool TasSession::commitTake(std::size_t playerIndex) {
     exchangeFrames(history);
     undoStack_.push_back(std::move(history));
     redoStack_.clear();
-    std::vector<TasFrame>().swap(take_);
+    take_.clear();
     trimHistory();
     recordingStarted_ = false;
     dirty_ = true;
@@ -122,7 +125,7 @@ void TasSession::discardTake() {
     if (mode_ != RunMode::idle) {
         return;
     }
-    std::vector<TasFrame>().swap(take_);
+    take_.clear();
     recordingStarted_ = false;
     cursor_ = 0;
     branchFrame_ = 0;
@@ -194,11 +197,11 @@ std::size_t TasSession::historyLength() const {
     return undoStack_.size() + redoStack_.size();
 }
 
-std::size_t TasSession::historyMemoryBytes() const {
+std::size_t TasSession::historyDiskBytes() const {
     const auto bytes = [](const auto& stack) {
         std::size_t result = 0;
         for (const auto& entry : stack) {
-            result += entry.alternateFrames.capacity() * sizeof(TasFrame);
+            result += entry.alternateFrames.storageBytes();
         }
         return result;
     };
@@ -211,7 +214,7 @@ std::size_t TasSession::historyLimitMb() const {
 
 void TasSession::beginRecording() {
     branchFrame_ = cursor_;
-    take_.clear();
+    take_ = tas_->frames.newTake();
     recordingStarted_ = true;
     mode_ = RunMode::recording;
 }
@@ -237,38 +240,22 @@ bool TasSession::swapHistory(
 void TasSession::exchangeFrames(HistoryEntry& entry) {
     auto& frames = tas_->frames;
     auto& replacement = entry.alternateFrames;
-    if (entry.branchFrame == 0 && entry.currentLength == frames.size()) {
-        // Avoid copying an entire run on its first commit, undo or redo.
-        frames.swap(replacement);
-        entry.currentLength = frames.size();
-        std::swap(tas_->recordedPlayers, entry.alternateRecordedPlayers);
-        return;
-    }
-    const auto first = frames.begin() + static_cast<std::ptrdiff_t>(entry.branchFrame);
-    const auto last = first + static_cast<std::ptrdiff_t>(entry.currentLength);
-    if (replacement.size() == entry.currentLength) {
-        std::swap_ranges(first, last, replacement.begin());
-    } else {
-        // Only edits reaching the end of the run can change its length.
-        std::vector<TasFrame> previous(first, last);
-        frames.erase(first, last);
-        frames.insert(frames.end(), replacement.begin(), replacement.end());
-        entry.currentLength = replacement.size();
-        replacement = std::move(previous);
-    }
+    const auto length = replacement.size();
+    frames.exchange(entry.branchFrame, entry.currentLength, replacement);
+    entry.currentLength = length;
     std::swap(tas_->recordedPlayers, entry.alternateRecordedPlayers);
 }
 
 std::size_t TasSession::trimHistory() {
-    std::size_t total = historyMemoryBytes();
+    std::size_t total = historyDiskBytes();
     std::size_t trimmed = 0;
     while (undoStack_.size() > 1 && total > historyLimitBytes_) {
-        total -= undoStack_.front().alternateFrames.capacity() * sizeof(TasFrame);
+        total -= undoStack_.front().alternateFrames.storageBytes();
         undoStack_.pop_front();
         ++trimmed;
     }
     while (!redoStack_.empty() && total > historyLimitBytes_) {
-        total -= redoStack_.front().alternateFrames.capacity() * sizeof(TasFrame);
+        total -= redoStack_.front().alternateFrames.storageBytes();
         redoStack_.pop_front();
         ++trimmed;
     }

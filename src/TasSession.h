@@ -43,7 +43,7 @@ public:
     std::size_t pendingFrames() const;
     std::size_t historyPosition() const;
     std::size_t historyLength() const;
-    std::size_t historyMemoryBytes() const;
+    std::size_t historyDiskBytes() const;
     std::size_t historyLimitMb() const;
 
 private:
@@ -51,7 +51,7 @@ private:
         std::size_t branchFrame{};
         std::size_t currentLength{};
         unsigned int alternateRecordedPlayers{};
-        std::vector<TasFrame> alternateFrames;
+        DiskFrames alternateFrames;
     };
 
     static constexpr std::size_t bytesPerMb_ = 1024ULL * 1024ULL;
@@ -60,7 +60,8 @@ private:
     RunMode mode_{RunMode::idle};
     std::size_t cursor_{};
     std::size_t branchFrame_{};
-    std::vector<TasFrame> take_;
+    DiskFrames take_;
+    TasFrame replayFrame_;
     std::deque<HistoryEntry> undoStack_;
     std::deque<HistoryEntry> redoStack_;
     bool recordingStarted_{};

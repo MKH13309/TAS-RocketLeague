@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(TAS VERSION 2.2.0 LANGUAGES CXX)
+project(TAS VERSION 2.3.0 LANGUAGES CXX)
 
 if(NOT MSVC)
     message(FATAL_ERROR "TAS requires MSVC")
@@ -26,6 +26,7 @@ add_library(TAS SHARED
     src/GameContext.cpp
     src/GameMode.cpp
     src/TasSession.cpp
+    src/DiskFrames.cpp
     src/JsonCodec.cpp
     src/JsonStore.cpp
     src/WorldState.cpp
@@ -76,6 +77,7 @@ if(TAS_BUILD_TESTS)
         tests/TasSessionTests.cpp
         src/JsonStore.cpp
         src/TasSession.cpp
+        src/DiskFrames.cpp
         src/JsonCodec.cpp
     )
     target_include_directories(TASCoreTests PRIVATE
