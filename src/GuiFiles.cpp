@@ -25,6 +25,7 @@ void BakkesTasPlugin::renderLoadedTas() {
     ImGui::Text("Record speed: %.2fx", tas->recordSpeed);
     ImGui::Spacing();
 
+    folderPicker("Save folder", saveFolder_, false);
     if (ImGui::Button("Save TAS")) {
         saveTas();
     }
@@ -32,12 +33,65 @@ void BakkesTasPlugin::renderLoadedTas() {
     ImGui::TextWrapped("JSON folder: %s", store_.root().string().c_str());
 }
 
+bool BakkesTasPlugin::folderPicker(const char* id, JsonStore::Path& folder, bool allowAll) {
+    const auto label = [this](const JsonStore::Path& path) {
+        return path == store_.root() ? std::string("TAS /") : "TAS / " + store_.relativeName(path);
+    };
+    const auto preview = folder.empty() ? std::string("All folders") : label(folder);
+    bool changed = false;
+    if (ImGui::BeginCombo(id, preview.c_str())) {
+        if (allowAll && ImGui::Selectable("All folders", folder.empty())) {
+            folder.clear();
+            changed = true;
+        }
+        for (const auto& path : folders_) {
+            if (ImGui::Selectable(label(path).c_str(), folder == path)) {
+                folder = path;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
 void BakkesTasPlugin::renderFiles() {
-    if (ImGui::Button("Refresh")) refreshFiles();
+    const float width = ImGui::GetContentRegionAvail().x;
+    ImGui::SetNextItemWidth(width * 0.53f);
+    ImGui::InputTextWithHint("##shotSearch", "Search shots or folders", shotSearch_, sizeof(shotSearch_));
     ImGui::SameLine();
-    std::size_t total = 0;
-    for (const auto& group : files_) total += group.size();
-    ImGui::TextDisabled("%zu saved file%s", total, total == 1 ? "" : "s");
+    ImGui::Checkbox("Favourites", &favouritesOnly_);
+    ImGui::SetNextItemWidth(width * 0.53f);
+    folderPicker("##folderFilter", folderFilter_, true);
+    ImGui::SameLine();
+    if (ImGui::Button("New folder")) {
+        newFolderName_.clear();
+        ImGui::OpenPopup("Create folder");
+    }
+    if (width > 370) ImGui::SameLine();
+    if (ImGui::Button("Refresh")) refreshFiles();
+    if (ImGui::BeginPopup("Create folder")) {
+        const auto parent = folderFilter_.empty() ? store_.root() : folderFilter_;
+        ImGui::Text("Inside TAS / %s", parent == store_.root() ? "" : store_.relativeName(parent).c_str());
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        const bool enter = ImGui::InputText("Name", &newFolderName_, ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::Button("Create") || enter) {
+            std::string error;
+            const auto created = store_.createFolder(parent, newFolderName_, error);
+            if (created.empty()) {
+                notify(error, true);
+            } else {
+                folderFilter_ = created;
+                shotSearch_[0] = 0;
+                favouritesOnly_ = false;
+                refreshFiles();
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
 
     const auto tabs = maxTasPlayers + (files_[0].empty() ? 0 : 1);
     const auto& style = ImGui::GetStyle();
@@ -70,16 +124,36 @@ void BakkesTasPlugin::renderFileGroup(std::size_t count) {
         ImGui::TextWrapped("Could not read the player count for these files.");
     }
     ImGui::BeginChild("TASFiles", ImVec2(0, 220), true);
-    if (group.empty()) ImGui::TextDisabled("No runs saved for this player count.");
+    bool selectionVisible = false;
+    std::size_t visible = 0;
     for (const auto& file : group) {
-        if (ImGui::Selectable(file.stem().string().c_str(), file == selectedFile)) {
-            selectedFile = file;
+        if (!store_.matches(file, folderFilter_, shotSearch_)) continue;
+        const auto key = store_.relativeName(file);
+        const bool favourite = settings_.favourites.contains(key);
+        if (favouritesOnly_ && !favourite) continue;
+        ++visible;
+        ImGui::PushID(key.c_str());
+        if (favourite) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.23f, 1.0f));
+        const bool clicked = ImGui::SmallButton(favourite ? "[*]" : "[ ]");
+        if (favourite) ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", favourite ? "Remove favourite" : "Add favourite");
+        if (clicked) {
+            if (favourite) changeFavourite(file, {});
+            else changeFavourite({}, file);
         }
+        ImGui::SameLine();
+        const auto name = key.substr(0, key.size() - 5);
+        if (ImGui::Selectable(name.c_str(), file == selectedFile)) selectedFile = file;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", key.c_str());
+        ImGui::PopID();
+        if (file == selectedFile && !(clicked && favouritesOnly_)) selectionVisible = true;
     }
+    if (!visible) ImGui::TextDisabled(group.empty() ? "No runs saved for this player count." :
+        "No matches. Check search, folder and favourites.");
     ImGui::EndChild();
-    if (selectedFile.empty()) return;
+    if (!selectionVisible) return;
 
-    ImGui::TextWrapped("Selected: %s", selectedFile.filename().string().c_str());
+    ImGui::TextWrapped("Selected: %s", store_.relativeName(selectedFile).c_str());
     if (ImGui::Button("Load")) {
         if (settings_.popups.confirmLoad && session_.isDirty()) {
             requestConfirmation(PendingAction::load, selectedFile);
@@ -97,4 +171,7 @@ void BakkesTasPlugin::renderFileGroup(std::size_t count) {
             enqueue([this, file] { deleteTas(file); });
         }
     }
+    auto destination = selectedFile.parent_path();
+    if (folderPicker("Move to", destination, false) && destination != selectedFile.parent_path())
+        moveShot(count, selectedFile, destination);
 }

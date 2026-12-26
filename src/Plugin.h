@@ -41,6 +41,13 @@ private:
     Updates::Updater updater_;
     JsonStore::FileGroups files_;
     std::array<std::filesystem::path, maxTasPlayers + 1> selectedFiles_;
+    std::vector<JsonStore::Path> folders_;
+    JsonStore::Path folderFilter_;
+    JsonStore::Path saveFolder_;
+    JsonStore::Path loadedFile_;
+    std::string newFolderName_;
+    char shotSearch_[256]{};
+    bool favouritesOnly_{};
     int requestedFileTab_{-1};
     std::filesystem::path actionFile_;
     PendingAction pendingAction_{PendingAction::none};
@@ -83,6 +90,9 @@ private:
     void loadTas(const std::filesystem::path& path);
     void deleteTas(const std::filesystem::path& path);
     void refreshFiles();
+    void changeFavourite(const JsonStore::Path& oldFile, const JsonStore::Path& newFile);
+    void moveShot(std::size_t count, JsonStore::Path file, const JsonStore::Path& folder);
+    bool folderPicker(const char* id, JsonStore::Path& folder, bool allowAll);
     void setGameSpeed(float speed);
     void applyModeSpeed();
     void notify(const std::string& message, bool error = false);

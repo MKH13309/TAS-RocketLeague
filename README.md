@@ -2,7 +2,9 @@
 
 A BakkesMod plugin for making tool assisted shots (TAS) in Rocket League. It records the car, ball, and inputs every frame so you can edit and replay runs without messing up the physics.
 
-**New in v2.3**
+**New in v2.3.1**
+
+Mark favourite shots, search by shot or folder name, and organise runs into folders in **Files**.
 
 Disk-backed take history reduces RAM use. Set the history limit in Settings. Unsaved takes clear automatically when you unload the plugin or exit the game.
 
@@ -44,6 +46,11 @@ Replays are saved in your BakkesMod folder under `data/TAS/`. If you had old fil
 ## Finding a saved run
 
 Open **Files** and choose **1 Player TAS** through **8 Player TAS**. Narrow panels show **1P** through **8P**. Each tab remembers its selection. Click **Refresh** after adding files outside the plugin. Files with an unrecognized player count appear under **Other**.
+
+- Search by shot or folder name in the current player tab. Choose **All folders** to search the whole tab.
+- Click the box beside a shot to mark it with **[*]**. Tick **Favourites** to show only marked shots.
+- Use **New folder** to create a folder inside the selected folder, or at the library root when viewing all folders. Select a shot and choose **Move to** to move it with its favourite.
+- New shots use the selected folder. Loaded shots save back to their own folder. Change **Save folder** under **Loaded TAS** to save a copy elsewhere. Moving files in Explorer can break favourites.
 
 ![Files grouped by player count](files-preview.png)
 

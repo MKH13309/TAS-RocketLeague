@@ -39,6 +39,8 @@ void BakkesTasPlugin::createTas(const std::string& name, int playerCount) {
         return;
     }
     session_.setTas(std::move(tas), true);
+    loadedFile_.clear();
+    saveFolder_ = folderFilter_.empty() ? store_.root() : folderFilter_;
     ballTrackLock_.reset(false);
     pendingBallTouchPlayers_ = 0;
     activePlayer_ = 0;
@@ -250,16 +252,21 @@ void BakkesTasPlugin::saveTas() {
         return;
     }
     std::string error;
-    const auto path = store_.save(*tas, error);
+    const auto path = store_.save(*tas, error, saveFolder_, &loadedFile_);
     if (path.empty()) {
         notify("Save failed: " + error, true);
         return;
     }
+    loadedFile_ = path;
+    saveFolder_ = path.parent_path();
+    if (!folderFilter_.empty()) folderFilter_ = saveFolder_;
+    shotSearch_[0] = 0;
+    favouritesOnly_ = false;
     session_.markSaved();
     refreshFiles();
     selectedFiles_[tas->playerCount] = path;
     requestedFileTab_ = tas->playerCount;
-    notify("Saved " + path.filename().string());
+    notify("Saved " + store_.relativeName(path));
 }
 
 void BakkesTasPlugin::loadTas(const std::filesystem::path& path) {
@@ -273,13 +280,15 @@ void BakkesTasPlugin::loadTas(const std::filesystem::path& path) {
         return;
     }
     session_.setTas(std::move(*tas), false);
+    loadedFile_ = path;
+    saveFolder_ = path.parent_path();
     ballTrackLock_.reset(false);
     pendingBallTouchPlayers_ = 0;
     activePlayer_ = 0;
     startFrame_ = 0;
     historyTarget_ = 0;
     alternateSpeed_ = false;
-    notify("Loaded " + path.filename().string());
+    notify("Loaded " + store_.relativeName(path));
 }
 
 void BakkesTasPlugin::deleteTas(const std::filesystem::path& path) {
@@ -288,13 +297,44 @@ void BakkesTasPlugin::deleteTas(const std::filesystem::path& path) {
         notify("Delete failed: " + error, true);
         return;
     }
+    changeFavourite(path, {});
+    if (loadedFile_ == path) {
+        loadedFile_.clear();
+        session_.markDirty();
+    }
     refreshFiles();
-    notify("Deleted " + path.filename().string());
+    notify("Deleted " + store_.relativeName(path));
+}
+
+void BakkesTasPlugin::changeFavourite(const JsonStore::Path& oldFile, const JsonStore::Path& newFile) {
+    std::string error;
+    if (!store_.changeFavourite(settings_, oldFile, newFile, error)) {
+        notify("Could not save favourites: " + error, true);
+    }
+}
+
+void BakkesTasPlugin::moveShot(std::size_t count, JsonStore::Path file, const JsonStore::Path& folder) {
+    std::string error;
+    const auto target = store_.moveShot(file, folder, error);
+    if (target.empty()) {
+        notify(error, true);
+        return;
+    }
+    changeFavourite(file, target);
+    if (loadedFile_ == file) {
+        loadedFile_ = target;
+        saveFolder_ = target.parent_path();
+    }
+    selectedFiles_[count] = target;
+    if (!folderFilter_.empty()) folderFilter_ = target.parent_path();
+    shotSearch_[0] = 0;
+    refreshFiles();
 }
 
 void BakkesTasPlugin::refreshFiles() {
     std::string error;
-    files_ = store_.list(error);
+    files_ = store_.list(error, &folders_);
+    if (!std::binary_search(folders_.begin(), folders_.end(), folderFilter_)) folderFilter_.clear();
     for (std::size_t i = 0; i < files_.size(); ++i) {
         const auto& group = files_[i];
         auto& selected = selectedFiles_[i];

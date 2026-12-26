@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <set>
 #include "DiskFrames.h"
 
 constexpr std::size_t maxTasPlayers = 8;
@@ -168,6 +169,7 @@ struct BallTrackLock {
 };
 
 struct PluginSettings {
+    std::set<std::string> favourites;
     bool checkUpdates{true};
     bool autoInstall{};
     std::size_t historyLimitMb{defaultHistoryLimitMb};

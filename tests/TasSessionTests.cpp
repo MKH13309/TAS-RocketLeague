@@ -311,8 +311,64 @@ void testFileGroups() {
     fs::remove(root);
 }
 
+void testShotLibrary() {
+    namespace fs = std::filesystem;
+    const auto root = fs::current_path() / ("tas-library-test-" + std::to_string(_getpid()));
+    require(fs::create_directory(root), "Test library unavailable");
+    JsonStore store(root);
+    std::string error;
+    const auto passes = store.createFolder(root, "Passes", error);
+    const auto nested = store.createFolder(passes, "Finals", error);
+    require(!passes.empty() && !nested.empty(), "Create nested folders");
+    require(store.createFolder(root, "..", error).empty(), "Parent traversal accepted");
+    require(store.createFolder(root, "one/two", error).empty(), "Embedded separator accepted");
+    error.clear();
+    TasData tas;
+    tas.name = "Double Tap";
+    tas.playerCount = 8;
+    const auto first = store.save(tas, error);
+    const auto second = store.save(tas, error, passes);
+    require(!first.empty() && !second.empty(), "Same name in different folders");
+    require(store.moveShot(first, passes, error).empty() && fs::exists(first) &&
+            fs::exists(second), "Move overwrote another shot");
+    require(store.save(tas, error, passes, &first).empty(), "Save overwrote another shot");
+    require(store.moveShot(first, root.parent_path(), error).empty(), "Escaped library");
+    error.clear();
+    PluginSettings settings;
+    settings.checkUpdates = false;
+    require(store.changeFavourite(settings, {}, second, error), "Could not favourite");
+    auto restored = JsonStore(root).loadSettings(error);
+    require(restored && restored->favourites.contains("Passes/Double Tap.json") &&
+            !restored->favourites.contains("Double Tap.json") && restored->checkUpdates,
+            "Favourite lost or unrelated setting changed");
+    const auto moved = store.moveShot(second, nested, error);
+    require(!moved.empty() && store.changeFavourite(settings, second, moved, error),
+            "Move favourite failed");
+    restored = store.loadSettings(error);
+    require(restored && restored->favourites.size() == 1 &&
+            restored->favourites.contains("Passes/Finals/Double Tap.json"), "Favourite did not follow");
+    std::vector<fs::path> folders;
+    const auto groups = store.list(error, &folders);
+    require(folders.size() == 3 && groups[8].size() == 2 && groups[0].empty(),
+            "Nested library not grouped correctly");
+    require(store.matches(moved, {}, "finALS") && store.matches(moved, nested, "ble ta") &&
+            !store.matches(first, nested, "") && !store.matches(moved, passes, "double") &&
+            !store.matches(moved, {}, "miss"), "Library search or filter mismatch");
+    require(store.load(moved, error).has_value(), "Load moved shot");
+    require(store.erase(moved, error) && store.changeFavourite(settings, moved, {}, error),
+            "Remove favourite");
+    restored = store.loadSettings(error);
+    require(restored && restored->favourites.empty(), "Deleted favourite still listed");
+    fs::remove(first);
+    fs::remove(root / "settings.json");
+    fs::remove(nested);
+    fs::remove(passes);
+    fs::remove(root);
+}
+
 void testSettings() {
     auto json = JsonCodec::encodeSettings({});
+    json.erase("favourites");
     json.erase("check_updates");
     json.erase("auto_install");
     json.erase("history_limit_mb");
@@ -517,6 +573,7 @@ int main() {
         testPunchIn();
         testFileSave();
         testFileGroups();
+        testShotLibrary();
         testSettings();
         testHistoryDiskLimit();
         testDiskWindows();

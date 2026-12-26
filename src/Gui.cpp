@@ -127,7 +127,7 @@ void BakkesTasPlugin::renderConfirmationDialog() {
             ImGui::TextWrapped("Load another TAS and discard unsaved changes?");
             break;
         case PendingAction::remove:
-            ImGui::TextWrapped("Permanently delete %s?", actionFile_.filename().string().c_str());
+            ImGui::TextWrapped("Permanently delete %s?", store_.relativeName(actionFile_).c_str());
             break;
         default:
             ImGui::TextUnformatted("Continue?");

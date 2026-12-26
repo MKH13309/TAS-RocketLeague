@@ -286,6 +286,7 @@ json JsonCodec::encodeSettings(const PluginSettings& settings) {
     const auto& trigger = settings.triggers;
     const auto& popup = settings.popups;
     return {
+        {"favourites", settings.favourites},
         {"check_updates", settings.checkUpdates},
         {"auto_install", settings.autoInstall},
         {"history_limit_mb", settings.historyLimitMb},
@@ -304,6 +305,7 @@ json JsonCodec::encodeSettings(const PluginSettings& settings) {
 
 PluginSettings JsonCodec::decodeSettings(const json& value) {
     PluginSettings settings;
+    settings.favourites = value.value("favourites", std::set<std::string>{});
     settings.checkUpdates = value.value("check_updates", true);
     settings.autoInstall = settings.checkUpdates && value.value("auto_install", false);
     settings.historyLimitMb = std::clamp(
