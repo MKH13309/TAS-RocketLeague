@@ -2,7 +2,9 @@
 
 A BakkesMod plugin for making tool assisted shots (TAS) in Rocket League. It records the car, ball, and inputs every frame so you can edit and replay runs without messing up the physics.
 
-**New in v2.3** — Disk-backed take history reduces RAM use. Set the history limit in Settings. Unsaved takes clear automatically when you unload the plugin or exit the game.
+**New in v2.3**
+
+Disk-backed take history reduces RAM use. Set the history limit in Settings. Unsaved takes clear automatically when you unload the plugin or exit the game.
 
 Record solo in supported offline modes, or control up to eight cars on individual tracks in an offline Exhibition.
 
@@ -69,9 +71,9 @@ You can also use these in the BakkesMod console (F6):
 - `tas_start [frame]` - start replay/recording
 - `tas_stop` - stop
 - `tas_update` - update the current run
-- `tas_stopandupdate` - stop and save the take
+- `tas_stopandupdate` - stop and keep the take in this session
 - `tas_changespeed` - change speed
-- `tas_memory [mb]` - view or set the undo/redo disk budget in MB (default 512, range 1–65536)
+- `tas_memory [mb]` - view or set the undo/redo disk budget in MB (default 512, range 1 to 65536)
 - `tas_player 1` through `tas_player 8` - select an available track while stopped
 
 ### Keybinds
