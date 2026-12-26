@@ -126,6 +126,9 @@ void BakkesTasPlugin::renderConfirmationDialog() {
         case PendingAction::load:
             ImGui::TextWrapped("Load another TAS and discard unsaved changes?");
             break;
+        case PendingAction::removeFolder:
+            ImGui::TextWrapped("Delete the empty folder %s?", store_.relativeName(actionFile_).c_str());
+            break;
         case PendingAction::remove:
             ImGui::TextWrapped("Permanently delete %s?", store_.relativeName(actionFile_).c_str());
             break;
@@ -145,6 +148,9 @@ void BakkesTasPlugin::renderConfirmationDialog() {
                 break;
             case PendingAction::load:
                 enqueue([this, file] { loadTas(file); });
+                break;
+            case PendingAction::removeFolder:
+                enqueue([this, file] { deleteFolder(file); });
                 break;
             case PendingAction::remove:
                 enqueue([this, file] { deleteTas(file); });

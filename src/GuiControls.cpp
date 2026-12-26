@@ -1,4 +1,5 @@
 #include "Plugin.h"
+#include "GuiLayout.h"
 
 #include <algorithm>
 #include <limits>
@@ -21,15 +22,6 @@ bool actionButton(const char* label, bool enabled) {
     const bool pressed = ImGui::Button(label);
     if (!enabled) ImGui::PopStyleVar();
     return enabled && pressed;
-}
-
-// Wrap controls only when the BakkesMod panel is narrow.
-void sameLineIfFits(const char* label) {
-    const auto& style = ImGui::GetStyle();
-    const float end = ImGui::GetWindowPos().x + ImGui::GetContentRegionMax().x;
-    const float size = style.ItemSpacing.x + ImGui::CalcTextSize(label).x +
-                       style.FramePadding.x * 2;
-    if (ImGui::GetItemRectMax().x + size <= end) ImGui::SameLine();
 }
 }
 

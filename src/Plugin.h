@@ -32,7 +32,8 @@ private:
         none,
         update,
         load,
-        remove
+        remove,
+        removeFolder
     };
 
     JsonStore store_;
@@ -45,6 +46,8 @@ private:
     JsonStore::Path folderFilter_;
     JsonStore::Path saveFolder_;
     JsonStore::Path loadedFile_;
+    JsonStore::Path cutFile_;
+    std::size_t cutGroup_{};
     std::string newFolderName_;
     char shotSearch_[256]{};
     bool favouritesOnly_{};
@@ -88,6 +91,7 @@ private:
     void toggleSpeed();
     void saveTas();
     void loadTas(const std::filesystem::path& path);
+    void deleteFolder(const JsonStore::Path& folder);
     void deleteTas(const std::filesystem::path& path);
     void refreshFiles();
     void changeFavourite(const JsonStore::Path& oldFile, const JsonStore::Path& newFile);

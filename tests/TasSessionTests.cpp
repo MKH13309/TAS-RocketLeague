@@ -354,6 +354,11 @@ void testShotLibrary() {
     require(store.matches(moved, {}, "finALS") && store.matches(moved, nested, "ble ta") &&
             !store.matches(first, nested, "") && !store.matches(moved, passes, "double") &&
             !store.matches(moved, {}, "miss"), "Library search or filter mismatch");
+    require(!store.deleteFolder(passes, error) && fs::exists(nested), "Deleted nested folder");
+    require(!store.deleteFolder(nested, error) && fs::exists(moved), "Deleted nonempty folder");
+    require(!store.deleteFolder(moved, error), "Deleted shot as folder");
+    require(!store.deleteFolder(root.parent_path(), error), "Accepted outside folder");
+    error.clear();
     require(store.load(moved, error).has_value(), "Load moved shot");
     require(store.erase(moved, error) && store.changeFavourite(settings, moved, {}, error),
             "Remove favourite");
@@ -361,8 +366,9 @@ void testShotLibrary() {
     require(restored && restored->favourites.empty(), "Deleted favourite still listed");
     fs::remove(first);
     fs::remove(root / "settings.json");
-    fs::remove(nested);
-    fs::remove(passes);
+    require(store.deleteFolder(nested, error) && !fs::exists(nested), "Delete empty nested folder");
+    require(store.deleteFolder(passes, error) && !fs::exists(passes), "Delete empty folder");
+    require(!store.deleteFolder(root, error) && fs::exists(root), "Deleted library root");
     fs::remove(root);
 }
 

@@ -291,6 +291,18 @@ void BakkesTasPlugin::loadTas(const std::filesystem::path& path) {
     notify("Loaded " + store_.relativeName(path));
 }
 
+void BakkesTasPlugin::deleteFolder(const JsonStore::Path& folder) {
+    std::string error;
+    if (!store_.deleteFolder(folder, error)) {
+        notify(error, true);
+        return;
+    }
+    if (folderFilter_ == folder) folderFilter_ = folder.parent_path();
+    if (saveFolder_ == folder) saveFolder_ = folder.parent_path();
+    refreshFiles();
+    notify("Deleted folder " + store_.relativeName(folder));
+}
+
 void BakkesTasPlugin::deleteTas(const std::filesystem::path& path) {
     std::string error;
     if (!store_.erase(path, error)) {
@@ -320,6 +332,7 @@ void BakkesTasPlugin::moveShot(std::size_t count, JsonStore::Path file, const Js
         notify(error, true);
         return;
     }
+    if (cutFile_ == file) cutFile_.clear();
     changeFavourite(file, target);
     if (loadedFile_ == file) {
         loadedFile_ = target;
@@ -334,6 +347,9 @@ void BakkesTasPlugin::moveShot(std::size_t count, JsonStore::Path file, const Js
 void BakkesTasPlugin::refreshFiles() {
     std::string error;
     files_ = store_.list(error, &folders_);
+    const auto& cutGroup = files_[cutGroup_];
+    if (!cutFile_.empty() && !std::binary_search(cutGroup.begin(), cutGroup.end(), cutFile_))
+        cutFile_.clear();
     if (!std::binary_search(folders_.begin(), folders_.end(), folderFilter_)) folderFilter_.clear();
     for (std::size_t i = 0; i < files_.size(); ++i) {
         const auto& group = files_[i];

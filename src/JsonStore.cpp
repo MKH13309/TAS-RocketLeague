@@ -132,6 +132,25 @@ JsonStore::Path JsonStore::createFolder(const Path& parent, const std::string& n
     }
 }
 
+bool JsonStore::deleteFolder(const Path& folder, std::string& error) const {
+    try {
+        if (folder.empty() || folder == root_)
+            throw std::runtime_error("The TAS library cannot be deleted");
+        checkFolder(folder);
+        // Only remove an empty directory, even if its contents changed since confirmation.
+        if (!RemoveDirectoryW(folder.c_str())) {
+            const auto code = GetLastError();
+            if (code == ERROR_DIR_NOT_EMPTY)
+                throw std::runtime_error("Move all files and subfolders out before deleting this folder");
+            throw std::system_error(code, std::system_category(), "Could not delete folder");
+        }
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+}
+
 JsonStore::Path JsonStore::moveShot(const Path& file, const Path& folder, std::string& error) const {
     try {
         checkShot(file);

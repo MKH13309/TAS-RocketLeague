@@ -1,5 +1,15 @@
 #include "Plugin.h"
+#include "GuiLayout.h"
 #include "GameMode.h"
+
+namespace {
+bool fileShortcut(ImGuiKey key) {
+    const auto& io = ImGui::GetIO();
+    return io.KeyCtrl && !io.WantTextInput && !ImGui::IsAnyItemActive() &&
+           ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
+           ImGui::IsKeyPressed(ImGui::GetKeyIndex(key), false);
+}
+}
 
 void BakkesTasPlugin::renderLoadedTas() {
     auto* tas = session_.loaded();
@@ -63,12 +73,22 @@ void BakkesTasPlugin::renderFiles() {
     ImGui::Checkbox("Favourites", &favouritesOnly_);
     ImGui::SetNextItemWidth(width * 0.53f);
     folderPicker("##folderFilter", folderFilter_, true);
-    ImGui::SameLine();
+    sameLineIfFits("New folder");
     if (ImGui::Button("New folder")) {
         newFolderName_.clear();
         ImGui::OpenPopup("Create folder");
     }
-    if (width > 370) ImGui::SameLine();
+    if (!folderFilter_.empty() && folderFilter_ != store_.root()) {
+        sameLineIfFits("Delete folder");
+        if (ImGui::Button("Delete folder")) {
+            if (settings_.popups.confirmDelete)
+                requestConfirmation(PendingAction::removeFolder, folderFilter_);
+            else
+                enqueue([this, folder = folderFilter_] { deleteFolder(folder); });
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Only empty folders can be deleted");
+    }
+    sameLineIfFits("Refresh");
     if (ImGui::Button("Refresh")) refreshFiles();
     if (ImGui::BeginPopup("Create folder")) {
         const auto parent = folderFilter_.empty() ? store_.root() : folderFilter_;
@@ -91,6 +111,28 @@ void BakkesTasPlugin::renderFiles() {
         ImGui::SameLine();
         if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
+    }
+
+    if (!cutFile_.empty()) {
+        ImGui::TextWrapped("Cut: %s", store_.relativeName(cutFile_).c_str());
+        const auto destination = folderFilter_.empty() ? store_.root() : folderFilter_;
+        const bool paste = ImGui::Button(destination == store_.root() ? "Paste in TAS root" : "Paste here");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Move the cut shot here (Ctrl+V)");
+        sameLineIfFits("Cancel cut");
+        if (ImGui::Button("Cancel cut")) {
+            cutFile_.clear();
+        } else if (paste || fileShortcut(ImGuiKey_V)) {
+            if (cutFile_.parent_path() == destination) {
+                notify("Choose a different folder to paste this shot", true);
+            } else {
+                moveShot(cutGroup_, cutFile_, destination);
+                if (cutFile_.empty()) {
+                    requestedFileTab_ = static_cast<int>(cutGroup_);
+                    favouritesOnly_ = false;
+                    notify("Moved " + store_.relativeName(selectedFiles_[cutGroup_]));
+                }
+            }
+        }
     }
 
     const auto tabs = maxTasPlayers + (files_[0].empty() ? 0 : 1);
@@ -162,6 +204,12 @@ void BakkesTasPlugin::renderFileGroup(std::size_t count) {
             enqueue([this, file] { loadTas(file); });
         }
     }
+    ImGui::SameLine();
+    if (ImGui::Button("Cut") || fileShortcut(ImGuiKey_X)) {
+        cutFile_ = selectedFile;
+        cutGroup_ = count;
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cut this shot (Ctrl+X), then choose a folder and paste");
     ImGui::SameLine();
     if (ImGui::Button("Delete")) {
         if (settings_.popups.confirmDelete) {

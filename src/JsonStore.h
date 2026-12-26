@@ -19,6 +19,7 @@ public:
     Path save(const TasData& tas, std::string& error, const Path& folder = {},
               const Path* loaded = nullptr) const;
     Path createFolder(const Path& parent, const std::string& name, std::string& error) const;
+    bool deleteFolder(const Path& folder, std::string& error) const;
     Path moveShot(const Path& file, const Path& folder, std::string& error) const;
     std::string relativeName(const Path& file) const;
     bool matches(const Path& file, const Path& folder, const std::string& query) const;
