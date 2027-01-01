@@ -2,7 +2,9 @@
 
 A BakkesMod plugin for making tool assisted shots (TAS) in Rocket League. It records the car, ball, and inputs every frame so you can edit and replay runs without messing up the physics.
 
-**New in v2.3.3**
+**New in v2.3.4**
+
+Fixed multi-car takes leaving stale frames at the end of a timeline (causing player and ball teleports) and improved replay-to-record takeover sync.
 
 Use the **Timeline** tab to see which cars moved, who touched the ball and which players still need a take. Click a row to pick a player and starting frame.
 
