@@ -13,21 +13,25 @@ void TasSession::setTas(TasData tas, bool dirty) {
     undoStack_.clear();
     redoStack_.clear();
     recordingStarted_ = false;
+    takeBallDiverged_ = false;
+    takePlayer_ = 0;
 }
 
 void TasSession::clear() {
     stop();
     tas_.reset();
     cursor_ = branchFrame_ = 0;
+    takePlayer_ = 0;
     replayFrame_ = {};
     take_.clear();
     undoStack_.clear();
     redoStack_.clear();
     dirty_ = false;
     recordingStarted_ = false;
+    takeBallDiverged_ = false;
 }
 
-bool TasSession::start(std::size_t startFrame) {
+bool TasSession::start(std::size_t startFrame, std::size_t playerIndex) {
     if (!tas_ || mode_ != RunMode::idle || recordingStarted_) {
         return false;
     }
@@ -35,9 +39,11 @@ bool TasSession::start(std::size_t startFrame) {
         ? 0
         : std::min(startFrame, tas_->frames.size() - 1);
     branchFrame_ = cursor_;
+    takePlayer_ = std::min(playerIndex, static_cast<std::size_t>(tas_->playerCount - 1));
     take_ = tas_->frames.newTake();
     mode_ = tas_->frames.empty() ? RunMode::recording : RunMode::replaying;
     recordingStarted_ = mode_ == RunMode::recording;
+    takeBallDiverged_ = tas_->frames.empty();
     return true;
 }
 
@@ -67,10 +73,32 @@ TasSession::TickDecision TasSession::advance(
     return {&replayFrame_, false, false};
 }
 
-void TasSession::appendRecordedFrame(TasFrame frame) {
+void TasSession::appendRecordedFrame(TasFrame frame, bool ballDiverged) {
     if (mode_ == RunMode::recording && recordingStarted_) {
+        if (ballDiverged || frame.ballTouchedBy(takePlayer_)) {
+            takeBallDiverged_ = true;
+        }
         take_.push_back(std::move(frame));
     }
+}
+
+bool TasSession::keepsTail(std::size_t playerIndex) const {
+    if (!tas_ || tas_->playerCount <= 1 || takeBallDiverged_ ||
+        playerIndex >= static_cast<std::size_t>(tas_->playerCount)) {
+        return false;
+    }
+    if ((take_.activity(0, take_.size()).touch & (1U << playerIndex)) != 0) {
+        return false;
+    }
+    const auto branch = std::min(branchFrame_, tas_->frames.size());
+    const auto end = branch + take_.size();
+    if (end >= tas_->frames.size()) {
+        return false;
+    }
+    const auto tail = tas_->frames.activity(end, tas_->frames.size());
+    const unsigned int otherMask =
+        ((1U << tas_->playerCount) - 1U) & ~(1U << playerIndex);
+    return ((tail.input | tail.touch) & otherMask) != 0;
 }
 
 bool TasSession::commitTake(std::size_t playerIndex) {
@@ -82,10 +110,12 @@ bool TasSession::commitTake(std::size_t playerIndex) {
     const auto branch = std::min(branchFrame_, tas_->frames.size());
     HistoryEntry history;
     history.branchFrame = branch;
-    // Multi-car edits are punch-ins. Keep the shared timeline beyond a short
-    // take and retain single-car truncation for existing solo workflows.
+    // Keep later frames only for non-divergent multi-car punch-ins when
+    // another car still has inputs or ball touches after this take.
     const auto remaining = tas_->frames.size() - branch;
-    history.currentLength = tas_->playerCount > 1 ? std::min(remaining, take_.size()) : remaining;
+    history.currentLength = keepsTail(playerIndex)
+        ? std::min(remaining, take_.size())
+        : remaining;
     history.alternateRecordedPlayers = tas_->recordedPlayers | (1U << playerIndex);
     history.alternateFrames = std::move(take_);
     exchangeFrames(history);
@@ -94,6 +124,7 @@ bool TasSession::commitTake(std::size_t playerIndex) {
     take_.clear();
     trimHistory();
     recordingStarted_ = false;
+    takeBallDiverged_ = false;
     dirty_ = true;
     cursor_ = 0;
     branchFrame_ = 0;
@@ -127,6 +158,7 @@ void TasSession::discardTake() {
     }
     take_.clear();
     recordingStarted_ = false;
+    takeBallDiverged_ = false;
     cursor_ = 0;
     branchFrame_ = 0;
 }
@@ -193,7 +225,7 @@ std::size_t TasSession::timelineLength() const {
     if (!tas_) return 0;
     if (take_.empty()) return tas_->frames.size();
     const auto end = branchFrame_ + take_.size();
-    return tas_->playerCount == 1 ? end : std::max(end, tas_->frames.size());
+    return keepsTail(takePlayer_) ? tas_->frames.size() : end;
 }
 
 // Show a pending take exactly as it would appear after Stop & Update.
@@ -203,7 +235,7 @@ FrameActivity TasSession::timelineActivity(std::size_t first, std::size_t end) c
     auto result = tas_->frames.activity(first, std::min(end, branchFrame_));
     if (end > branchFrame_) {
         result.include(take_.activity(std::max(first, branchFrame_) - branchFrame_, end - branchFrame_));
-        if (tas_->playerCount > 1)
+        if (keepsTail(takePlayer_))
             result.include(tas_->frames.activity(std::max(first, branchFrame_ + take_.size()), end));
     }
     return result;
@@ -254,6 +286,7 @@ void TasSession::beginRecording() {
     branchFrame_ = cursor_;
     take_ = tas_->frames.newTake();
     recordingStarted_ = true;
+    takeBallDiverged_ = cursor_ >= tas_->frames.size();
     mode_ = RunMode::recording;
 }
 

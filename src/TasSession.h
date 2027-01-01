@@ -17,10 +17,11 @@ public:
 
     void setTas(TasData tas, bool dirty);
     void clear();
-    bool start(std::size_t startFrame = 0);
+    bool start(std::size_t startFrame = 0, std::size_t playerIndex = 0);
     void stop();
     TickDecision advance(const ControllerInput& input, const TriggerSettings& triggers);
-    void appendRecordedFrame(TasFrame frame);
+    void appendRecordedFrame(TasFrame frame, bool ballDiverged = false);
+    bool keepsTail(std::size_t playerIndex) const;
     bool commitTake(std::size_t playerIndex = 0);
     bool undoLastTake();
     bool redoLastTake();
@@ -64,11 +65,13 @@ private:
     RunMode mode_{RunMode::idle};
     std::size_t cursor_{};
     std::size_t branchFrame_{};
+    std::size_t takePlayer_{};
     DiskFrames take_;
     TasFrame replayFrame_;
     std::deque<HistoryEntry> undoStack_;
     std::deque<HistoryEntry> redoStack_;
     bool recordingStarted_{};
+    bool takeBallDiverged_{};
     bool dirty_{};
 
     void beginRecording();

@@ -95,7 +95,7 @@ void BakkesTasPlugin::startTas() {
     ballTrackLock_.reset(!tas->frames.empty());
     pendingBallTouchPlayers_ = 0;
     world_.setSessionProtection(*gameWrapper, true);
-    if (!session_.start(static_cast<std::size_t>(startFrame_))) {
+    if (!session_.start(static_cast<std::size_t>(startFrame_), activePlayer_)) {
         world_.setSessionProtection(*gameWrapper, false);
         ballTrackLock_.reset(false);
         pendingBallTouchPlayers_ = 0;
@@ -138,6 +138,7 @@ void BakkesTasPlugin::updateTas() {
         notify("No frames were recorded", true);
         return;
     }
+    const bool keptTail = session_.keepsTail(activePlayer_);
     if (!session_.commitTake(activePlayer_)) {
         notify("No stopped take is ready to update", true);
         return;
@@ -147,7 +148,10 @@ void BakkesTasPlugin::updateTas() {
     const auto* tas = session_.loaded();
     startFrame_ = tas ? std::clamp(startFrame_, 0, lastFrameIndex(*tas)) : 0;
     historyTarget_ = static_cast<int>(session_.historyPosition());
-    notify("Player " + std::to_string(activePlayer_ + 1) + " take updated");
+    notify(
+        "Player " + std::to_string(activePlayer_ + 1) +
+        (keptTail ? " take updated (kept later frames for other players)" : " take updated")
+    );
 }
 
 void BakkesTasPlugin::stopAndUpdate() {

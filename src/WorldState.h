@@ -29,6 +29,7 @@ public:
         const TasData& tas,
         const TasFrame* reference,
         bool continuePastReference,
+        bool beganRecording,
         std::size_t activePlayer,
         BallTrackLock& ballLock,
         TasFrame& frame

@@ -74,7 +74,7 @@ Open **Files** and choose **1 Player TAS** through **8 Player TAS**. Narrow pane
 2. Open **F2 > Plugins > TAS > Controls > New TAS**. Choose the total number of cars from 1 through 8.
 3. Record P1 first, then press **Stop & Update**. This creates the reference timeline.
 4. Choose any other track while stopped. Press **Start**, then use a takeover input at the desired frame. You drive that track while the others replay.
-5. Press **Stop & Update** and repeat for each car. A short multi-car edit keeps the old frames after the edit, including the original ball and car positions. Record through the end if you want a new ending.
+5. Press **Stop & Update** and repeat for each car. When a take changes the ball path or no other car has later inputs or ball touches, the timeline ends at the end of the take instead of keeping stale frames. Short setup takes that keep the ball on the replay path preserve later frames for other cars.
 6. Save the run. Existing one- and two-car files still load. Use this build or newer for runs with more than two tracks.
 
 If a selected bot disappears, the run stops. Keep a partial recording with **Stop & Update**, or discard it before restarting. Online and LAN matches are unsupported.

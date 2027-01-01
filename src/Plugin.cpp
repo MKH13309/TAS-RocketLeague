@@ -336,7 +336,7 @@ void BakkesTasPlugin::handleInput(
         TasFrame frame;
         const bool frameCaptured = world_.captureFrame(
             *gameWrapper, car, input, *tas, reference, continuePastReference,
-            activePlayer_, ballTrackLock_, frame
+            decision.beganRecording, activePlayer_, ballTrackLock_, frame
         );
         const auto recordedTouches = pendingBallTouchPlayers_;
         pendingBallTouchPlayers_ = 0;
@@ -349,7 +349,7 @@ void BakkesTasPlugin::handleInput(
             return;
         }
         frame.ballTouchPlayers |= recordedTouches;
-        session_.appendRecordedFrame(std::move(frame));
+        session_.appendRecordedFrame(std::move(frame), ballTrackLock_.released);
     }
 
     if (decision.beganRecording) {

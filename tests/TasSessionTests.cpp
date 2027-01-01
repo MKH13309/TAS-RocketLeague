@@ -188,14 +188,15 @@ void testPunchIn() {
     session.setTas(std::move(tas), false);
     ControllerInput trigger{};
     trigger.Jump = 1;
-    require(session.start(1), "Start at frame one");
+    require(session.start(1, 7), "Start at frame one");
     require(session.advance(trigger, {}).beganRecording, "P8 should take over");
     auto edited = session.loaded()->frames[1];
     edited.players[7].car.rigidBody.location.x = 8;
-    edited.markBallTouch(7);
-    session.appendRecordedFrame(edited);
+    edited.players[7].input.jump = true;
+    session.appendRecordedFrame(edited, false);
     session.stop();
     require(!session.commitTake(8), "Invalid track must not commit");
+    require(session.keepsTail(7), "Non-diverged punch-in before P1 activity should keep tail");
     require(session.commitTake(7), "P8 commit failed");
     requireFrames(session, 0, {1, 2, 3});
     requireFrames(session, 7, {0, 8, 0});
@@ -205,19 +206,51 @@ void testPunchIn() {
     require(session.loaded()->recordedPlayers == 1, "P8 bit not reverted");
     requireFrames(session, 7, {0, 0, 0});
     require(session.redoLastTake(), "P8 redo failed");
-    require(session.loaded()->frames[1].ballTouchedBy(7), "P8 touch missing after redo");
-    require(session.start(2), "Start extension");
+    require(session.loaded()->frames[1].players[7].input.jump, "P8 input missing after redo");
+
+    // Changing the ball path must truncate stale tail frames so neither the
+    // ball nor the active car teleports at the end of the take.
+    require(session.start(1, 7), "Start ball-diverged take");
+    require(session.advance(trigger, {}).beganRecording, "P8 ball-diverged takeover");
+    auto diverged = session.loaded()->frames[1];
+    diverged.players[7].car.rigidBody.location.x = 9;
+    diverged.markBallTouch(7);
+    session.appendRecordedFrame(diverged, true);
+    session.stop();
+    require(!session.keepsTail(7), "Ball-diverged take must truncate tail");
+    require(session.commitTake(7), "Ball-diverged commit failed");
+    requireFrames(session, 0, {1, 2});
+    requireFrames(session, 7, {0, 9});
+    require(session.loaded()->frames[1].ballTouchedBy(7), "P8 touch missing");
+    require(session.undoLastTake(), "Undo ball-diverged take failed");
+    requireFrames(session, 0, {1, 2, 3});
+    require(session.loaded()->frames[2].ballTouchedBy(0), "Undo did not restore truncated tail");
+
+    // A short take with no later inputs or touches from other players must
+    // also truncate instead of leaving stale frames at the end.
+    require(session.start(2, 0), "Start extension");
     require(session.advance(trigger, {}).beganRecording, "Start extension take");
-    session.appendRecordedFrame(frame(3));
-    session.appendRecordedFrame(frame(4));
+    session.appendRecordedFrame(frame(3), true);
+    session.appendRecordedFrame(frame(4), true);
     session.stop();
     require(session.commitTake(0), "Extend run");
     requireFrames(session, 0, {1, 2, 3, 4});
+
+    require(session.start(2, 0), "Start short ending redo");
+    require(session.advance(trigger, {}).beganRecording, "Short ending redo takeover");
+    session.appendRecordedFrame(frame(5), false);
+    session.stop();
+    require(!session.keepsTail(0), "Take without later other-player activity must truncate");
+    require(session.commitTake(0), "Short ending redo commit failed");
+    requireFrames(session, 0, {1, 2, 5});
+    require(session.undoLastTake(), "Undo short ending redo failed");
+    requireFrames(session, 0, {1, 2, 3, 4});
+
     require(session.moveHistoryTo(0), "Undo to start");
     requireFrames(session, 0, {1, 2, 3});
     require(session.moveHistoryTo(2), "Redo extension");
     requireFrames(session, 7, {0, 8, 0, 0});
-    require(session.start(), "Restart");
+    require(session.start(0, 6), "Restart");
     require(!session.moveHistoryTo(0), "History should be locked during replay");
     require(session.advance(trigger, {}).beganRecording, "Start empty take");
     session.stop();
@@ -479,17 +512,16 @@ void testTimeline() {
             "Touch leaked across boundary");
     ControllerInput trigger{};
     trigger.Jump = 1;
-    require(session.start(73) && session.advance(trigger, {}).beganRecording, "Timeline punch in");
+    require(session.start(73, 7) && session.advance(trigger, {}).beganRecording, "Timeline punch in");
     for (int i = 0; i < 4; ++i) {
         TasFrame sample;
         if (i == 1) sample.players[7].input.holdingBoost = true;
         if (i == 2) sample.players[7].car.rigidBody.angularVelocity.z = 1;
-        if (i == 3) sample.markBallTouch(7);
-        session.appendRecordedFrame(sample);
+        session.appendRecordedFrame(sample, false);
     }
     const auto checkEdit = [&] {
         const auto all = session.timelineActivity(0, 250);
-        require(session.timelineLength() == 250 && all.motion == 128 && all.touch == 128 &&
+        require(session.timelineLength() == 250 && all.motion == 128 && !all.touch &&
                 all.input == 129, "Timeline overlay kept replaced activity");
         require(session.firstActivity(7, Signal::input) == 74 &&
                 session.firstActivity(7, Signal::motion) == 75, "Lost P8 activity");
@@ -503,6 +535,26 @@ void testTimeline() {
             !session.firstActivity(7, Signal::input), "Undo timeline");
     require(session.redoLastTake(), "Redo timeline");
     checkEdit();
+
+    // Once the take diverges the ball path, live timeline preview and commit
+    // must both drop stale frames after the take.
+    require(session.start(73, 7) && session.advance(trigger, {}).beganRecording, "Ball touch timeline");
+    for (int i = 0; i < 4; ++i) {
+        TasFrame sample;
+        if (i == 1) sample.players[7].input.holdingBoost = true;
+        if (i == 2) sample.players[7].car.rigidBody.angularVelocity.z = 1;
+        if (i == 3) sample.markBallTouch(7);
+        session.appendRecordedFrame(sample, i == 3);
+    }
+    require(session.timelineLength() == 77 && !session.timelineActivity(77, 250).input &&
+            session.timelineActivity(0, 77).touch == 128, "Ball-diverged preview kept stale tail");
+    session.stop();
+    require(session.commitTake(7), "Ball-diverged timeline commit");
+    require(session.timelineLength() == 77 && session.timelineActivity(0, 77).touch == 128,
+            "Ball-diverged commit kept stale tail");
+    require(session.undoLastTake() && session.timelineLength() == 250,
+            "Undo ball-diverged timeline failed");
+
     auto solo = *session.loaded();
     solo.playerCount = 1;
     session.setTas(std::move(solo), false);

@@ -221,6 +221,7 @@ bool WorldState::captureFrame(
     const TasData& tas,
     const TasFrame* reference,
     bool continuePastReference,
+    bool beganRecording,
     std::size_t activePlayer,
     BallTrackLock& ballLock,
     TasFrame& frame
@@ -232,12 +233,15 @@ bool WorldState::captureFrame(
     }
 
     keepSessionAlive(game);
+    const auto active = activePlayer;
+    if (beganRecording && reference) {
+        applyCar(local, reference->players[active].car);
+    }
     setCollision(local, true);
     if (!reference) {
         ballLock.reset(false);
     }
 
-    const auto active = activePlayer;
     if (reference && !ballLock.released && reference->ballTouchedBy(active)) {
         ballLock.release();
     }
